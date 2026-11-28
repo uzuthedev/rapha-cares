@@ -1,6 +1,6 @@
 import { Leaf, ArrowRight } from 'lucide-react';
 
-export default function Footer({ onNavigate }) {
+export default function Footer({ onNavigate, onOpenCrisisModal }) {
   return (
     <>
       {/* ===================== PRE-FOOTER CRISIS SUPPORT BANNER ===================== */}
@@ -13,26 +13,46 @@ export default function Footer({ onNavigate }) {
               </h2>
               <p className="mt-4 text-sm sm:text-base text-[#5A655F] leading-relaxed font-sans max-w-2xl">
                 Rapha Cares is a resource directory, not a crisis line. If you&apos;re in immediate
-                danger or thinking about harming yourself, contact local emergency services now. In
-                the U.S., call or text{' '}
-                <a
-                  href="tel:988"
-                  className="font-semibold text-rc-terracotta underline decoration-1 underline-offset-2 hover:text-rc-terracotta-dark"
-                >
-                  988
-                </a>
-                .
+                danger, dial <strong className="text-stone-800">911</strong>. For suicide crisis or emotional distress anywhere in Canada, call or text{' '}
+                {onOpenCrisisModal ? (
+                  <button
+                    type="button"
+                    onClick={onOpenCrisisModal}
+                    className="font-bold text-rc-terracotta underline decoration-1 underline-offset-2 hover:text-rc-terracotta-dark"
+                  >
+                    988
+                  </button>
+                ) : (
+                  <a
+                    href="tel:988"
+                    className="font-bold text-rc-terracotta underline decoration-1 underline-offset-2 hover:text-rc-terracotta-dark"
+                  >
+                    988
+                  </a>
+                )}
+                , or view our verified Canadian crisis directory.
               </p>
             </div>
 
             <div className="shrink-0">
-              <a
-                href="tel:988"
-                className="btn-primary text-sm sm:text-base font-semibold px-8 py-3.5 inline-flex items-center gap-2 group shadow-sm"
-              >
-                <span>Find immediate support</span>
-                <span className="transition-transform group-hover:translate-x-1">→</span>
-              </a>
+              {onOpenCrisisModal ? (
+                <button
+                  type="button"
+                  onClick={onOpenCrisisModal}
+                  className="btn-primary text-sm sm:text-base font-semibold px-8 py-3.5 inline-flex items-center gap-2 group shadow-sm"
+                >
+                  <span>Find immediate support</span>
+                  <span className="transition-transform group-hover:translate-x-1">→</span>
+                </button>
+              ) : (
+                <a
+                  href="tel:988"
+                  className="btn-primary text-sm sm:text-base font-semibold px-8 py-3.5 inline-flex items-center gap-2 group shadow-sm"
+                >
+                  <span>Find immediate support</span>
+                  <span className="transition-transform group-hover:translate-x-1">→</span>
+                </a>
+              )}
             </div>
           </div>
         </div>

@@ -13,6 +13,7 @@ import {
 import { TAGLINE, SERVICES } from '../constants';
 import TruncatedBio from './TruncatedBio';
 import heroFounderImg from '../assets/hero-founder.png';
+import { getDailyVerse } from '../data/dailyVerses';
 
 const CURATED_RESOURCES = [
   {
@@ -106,6 +107,19 @@ export default function HomePage({ team = [], onNavigate, siteSettings }) {
   const [activeCategoryFilter, setActiveCategoryFilter] = useState('All resources');
   const [readingResource, setReadingResource] = useState(null);
 
+  const todayFormatted = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+  }).format(new Date());
+
+  const dailyVerse = siteSettings?.customDailyVerseText
+    ? {
+        text: siteSettings.customDailyVerseText,
+        reference: siteSettings.customDailyVerseRef || 'Scripture',
+        theme: 'Encouragement for Today',
+      }
+    : getDailyVerse();
+
   const tagline =
     siteSettings?.tagline ||
     'Compassionate Christian mental health resources curated with care, held in prayer.';
@@ -185,11 +199,11 @@ export default function HomePage({ team = [], onNavigate, siteSettings }) {
                 {/* Background decorative tan circle */}
                 <div className="absolute -top-10 -right-10 h-52 w-52 rounded-full bg-[#EBE3D7]/70 pointer-events-none -z-10" />
 
-                {/* Hero Visual Card (High-res graphic from Figma with founder, play button & Psalm 34:18) */}
+                {/* Hero Visual Card (High-res graphic from Figma with founder, play button & daily rotating scripture) */}
                 <div className="relative rounded-t-[220px] rounded-b-[48px] overflow-hidden shadow-xl border-4 border-white/60 bg-white group">
                   <img
                     src={heroFounderImg}
-                    alt="Founder of Rapha Cares with scripture quote"
+                    alt="Founder of Rapha Cares"
                     className="w-full h-auto object-cover block"
                   />
 
@@ -202,6 +216,32 @@ export default function HomePage({ team = [], onNavigate, siteSettings }) {
                   >
                     <span className="sr-only">Play founder welcome video</span>
                   </button>
+
+                  {/* Dynamic Daily Rotating Bible Verse Band */}
+                  <div className="absolute bottom-0 inset-x-0 bg-[#1D3B33] text-white p-5 sm:p-6 rounded-b-[44px] border-t border-[#2B4F44] shadow-lg pointer-events-auto">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <div className="flex items-center gap-1.5 text-[#DDA17B] text-[10px] sm:text-[11px] font-bold uppercase tracking-[0.2em] font-sans">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#DDA17B] animate-pulse" />
+                        <span>DAILY SCRIPTURE • {todayFormatted.toUpperCase()}</span>
+                      </div>
+                      <span className="text-[10px] text-[#8DA499] font-sans font-medium">
+                        {dailyVerse.theme}
+                      </span>
+                    </div>
+
+                    <p className="font-serif italic text-sm sm:text-base text-white/95 leading-snug">
+                      &ldquo;{dailyVerse.text}&rdquo;
+                    </p>
+
+                    <div className="mt-2 flex items-center justify-between">
+                      <p className="text-xs font-semibold text-[#DDA17B] font-sans">
+                        — {dailyVerse.reference}
+                      </p>
+                      <span className="text-[10px] text-[#8DA499] font-sans italic">
+                        Refreshes daily
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -431,9 +471,22 @@ export default function HomePage({ team = [], onNavigate, siteSettings }) {
               A Welcome from Our Founder
             </h3>
             <p className="mt-3 text-sm text-rc-muted leading-relaxed">
-              We are currently finalizing our founder video message. In the meantime, please feel free
-              to explore our verified Christian therapists, psychiatrists, and curated soul-care resources.
+              We are currently finalizing our founder video message. In the meantime, please take comfort in today&apos;s daily scripture and explore our verified Christian therapists, psychiatrists, and curated soul-care resources.
             </p>
+
+            {/* Daily Scripture Highlight in Modal */}
+            <div className="mt-5 rounded-2xl bg-[#F3E7E4] border border-[#ECE0DC] p-4 text-left">
+              <div className="flex items-center gap-1.5 text-rc-terracotta text-[10px] font-bold uppercase tracking-[0.18em] font-sans mb-1">
+                <span>DAILY PROMISE • {todayFormatted}</span>
+              </div>
+              <p className="font-serif italic text-sm text-rc-forest-dark leading-snug">
+                &ldquo;{dailyVerse.text}&rdquo;
+              </p>
+              <p className="mt-1 text-xs font-semibold text-rc-terracotta font-sans text-right">
+                — {dailyVerse.reference}
+              </p>
+            </div>
+
             <div className="mt-6 flex justify-center">
               <button
                 type="button"

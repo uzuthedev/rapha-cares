@@ -7,8 +7,11 @@ import {
 } from './initialData';
 import {
   DEFAULT_RESOURCE_CATEGORIES,
+  DEFAULT_ISSUES,
+  DEFAULT_RESOURCE_TYPES,
   INITIAL_SITE_SETTINGS,
 } from './constants';
+import { DEFAULT_CRISIS_LINES } from './data/crisisLines';
 import { supabase, isSupabaseConfigured } from './utils/supabaseClient';
 import Header from './components/Header';
 import Footer from './components/Footer';
@@ -20,6 +23,7 @@ import SupportPage from './components/SupportPage';
 import ResourcesPage from './components/ResourcesPage';
 import AdminPage from './components/AdminPage';
 import LegalPage from './components/LegalPage';
+import CrisisModal from './components/CrisisModal';
 
 export default function App() {
   const [view, setView] = useState('home');
@@ -53,6 +57,23 @@ export default function App() {
     const local = localStorage.getItem('rapha-cares-categories');
     return local ? JSON.parse(local) : DEFAULT_RESOURCE_CATEGORIES;
   });
+
+  const [issues, setIssues] = useState(() => {
+    const local = localStorage.getItem('rapha-cares-issues');
+    return local ? JSON.parse(local) : DEFAULT_ISSUES;
+  });
+
+  const [resourceTypes, setResourceTypes] = useState(() => {
+    const local = localStorage.getItem('rapha-cares-resource-types');
+    return local ? JSON.parse(local) : DEFAULT_RESOURCE_TYPES;
+  });
+
+  const [crisisLines, setCrisisLines] = useState(() => {
+    const local = localStorage.getItem('rapha-cares-crisis-lines');
+    return local ? JSON.parse(local) : DEFAULT_CRISIS_LINES;
+  });
+
+  const [crisisModalOpen, setCrisisModalOpen] = useState(false);
 
   const [siteSettings, setSiteSettings] = useState(() => {
     const local = localStorage.getItem('rapha-cares-settings');
@@ -248,12 +269,18 @@ export default function App() {
           resources={resources}
           team={team}
           categories={categories}
+          issues={issues}
+          resourceTypes={resourceTypes}
+          crisisLines={crisisLines}
           siteSettings={siteSettings}
           setTherapists={setTherapists}
           setPsychiatrists={setPsychiatrists}
           setResources={setResources}
           setTeam={setTeam}
           setCategories={setCategories}
+          setIssues={setIssues}
+          setResourceTypes={setResourceTypes}
+          setCrisisLines={setCrisisLines}
           setSiteSettings={setSiteSettings}
           session={session}
           onBack={() => {
@@ -297,6 +324,8 @@ export default function App() {
           <ResourcesPage
             resources={resources}
             categories={categories}
+            issues={issues}
+            resourceTypes={resourceTypes}
             onBack={() => handleNavigate('home')}
           />
         );
@@ -312,12 +341,18 @@ export default function App() {
             resources={resources}
             team={team}
             categories={categories}
+            issues={issues}
+            resourceTypes={resourceTypes}
+            crisisLines={crisisLines}
             siteSettings={siteSettings}
             setTherapists={setTherapists}
             setPsychiatrists={setPsychiatrists}
             setResources={setResources}
             setTeam={setTeam}
             setCategories={setCategories}
+            setIssues={setIssues}
+            setResourceTypes={setResourceTypes}
+            setCrisisLines={setCrisisLines}
             setSiteSettings={setSiteSettings}
             session={session}
             onBack={() => handleNavigate('home')}
@@ -329,6 +364,7 @@ export default function App() {
             team={team}
             onNavigate={handleNavigate}
             siteSettings={siteSettings}
+            onOpenCrisisModal={() => setCrisisModalOpen(true)}
           />
         );
     }
@@ -337,7 +373,10 @@ export default function App() {
   return (
     <div className="flex min-h-screen flex-col bg-[#F9F5EF]">
       {/* Safety banner at the very top of the website */}
-      <SafetyBanner siteSettings={siteSettings} />
+      <SafetyBanner
+        siteSettings={siteSettings}
+        onOpenCrisisModal={() => setCrisisModalOpen(true)}
+      />
 
       {/* Clean Header navbar (no secret clicks or admin triggers) */}
       <Header
@@ -348,8 +387,18 @@ export default function App() {
 
       <main className="flex-1">{renderPage()}</main>
 
-      {/* Clean Footer (no founder portal link) */}
-      <Footer onNavigate={handleNavigate} />
+      {/* Clean Footer (with immediate support connected to crisis directory) */}
+      <Footer
+        onNavigate={handleNavigate}
+        onOpenCrisisModal={() => setCrisisModalOpen(true)}
+      />
+
+      {/* Canadian Emergency Crisis Support Directory Modal */}
+      <CrisisModal
+        isOpen={crisisModalOpen}
+        onClose={() => setCrisisModalOpen(false)}
+        crisisLines={crisisLines}
+      />
     </div>
   );
 }

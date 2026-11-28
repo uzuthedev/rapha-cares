@@ -27,19 +27,31 @@ import {
   Globe,
   Sliders,
   AlertCircle,
+  FileUp,
+  FileDown,
+  Upload,
+  PhoneCall,
+  Phone,
+  MessageSquare,
+  ShieldAlert,
+  RotateCcw,
 } from 'lucide-react';
 import {
   ADMIN_PASS,
   RESOURCE_CATEGORIES,
   DEFAULT_RESOURCE_CATEGORIES,
+  DEFAULT_ISSUES,
+  DEFAULT_RESOURCE_TYPES,
   INITIAL_SITE_SETTINGS,
 } from '../constants';
+import { DEFAULT_CRISIS_LINES, CANADIAN_REGIONS } from '../data/crisisLines';
+import { getDailyVerse } from '../data/dailyVerses';
 import { genId } from '../initialData';
 import BookingLog from './BookingLog';
 import { supabase, isSupabaseConfigured } from '../utils/supabaseClient';
 import { getCategoryIcon, resourceLinkLabel } from './ResourcesPage';
 
-function compressAndResizeImage(file, maxWidth = 500, maxHeight = 500) {
+function compressAndResizeImage(file, maxWidth = 600, maxHeight = 600) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
@@ -69,7 +81,7 @@ function compressAndResizeImage(file, maxWidth = 500, maxHeight = 500) {
         const ctx = canvas.getContext('2d');
         ctx.drawImage(img, 0, 0, width, height);
 
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
         resolve(dataUrl);
       };
       img.onerror = (err) => reject(err);
@@ -94,10 +106,17 @@ const EMPTY_RESOURCE = {
   title: '',
   author: '',
   note: '',
-  category: 'Books',
+  about: '',
+  issue: 'Anxiety',
+  type: 'Worksheet',
+  category: 'Worksheets',
   linkUrl: '',
   buttonLabel: '',
   imageUrl: '',
+  fileUrl: '',
+  fileType: '',
+  fileName: '',
+  fileSize: '',
   badge: '',
 };
 
@@ -108,23 +127,46 @@ const EMPTY_TEAM_MEMBER = {
   imageUrl: '',
 };
 
+const EMPTY_CRISIS_LINE = {
+  name: '',
+  region: 'National',
+  category: 'Crisis & Emotional Support',
+  phone: '',
+  phoneDisplay: '',
+  altPhone: '',
+  text: '',
+  textInstruction: '',
+  hours: '24/7',
+  languages: 'English and French',
+  description: '',
+  verified: 'Official Canadian Registry',
+  urgent: false,
+};
+
 export default function AdminPage({
   therapists = [],
   psychiatrists = [],
   resources = [],
   team = [],
   categories = DEFAULT_RESOURCE_CATEGORIES,
+  issues = DEFAULT_ISSUES,
+  resourceTypes = DEFAULT_RESOURCE_TYPES,
+  crisisLines = DEFAULT_CRISIS_LINES,
   siteSettings = INITIAL_SITE_SETTINGS,
   setTherapists,
   setPsychiatrists,
   setResources,
   setTeam,
   setCategories,
+  setIssues,
+  setResourceTypes,
+  setCrisisLines,
   setSiteSettings,
   session,
   onBack,
 }) {
-  const [activeTab, setActiveTab] = useState('resources'); // 'resources', 'practitioners', 'team', 'prayers', 'settings'
+  // Tab state: 'resources', 'crisis', 'practitioners', 'team', 'prayers', 'settings'
+  const [activeTab, setActiveTab] = useState('resources');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [authError, setAuthError] = useState('');
@@ -137,18 +179,41 @@ export default function AdminPage({
   const [resourceForm, setResourceForm] = useState(EMPTY_RESOURCE);
   const [teamForm, setTeamForm] = useState(EMPTY_TEAM_MEMBER);
   const [settingsForm, setSettingsForm] = useState(siteSettings);
+  const [crisisForm, setCrisisForm] = useState(EMPTY_CRISIS_LINE);
 
   const [editingProviderId, setEditingProviderId] = useState(null);
   const [editingResourceId, setEditingResourceId] = useState(null);
   const [editingTeamId, setEditingTeamId] = useState(null);
+  const [editingCrisisId, setEditingCrisisId] = useState(null);
 
-  // Custom Category creation
-  const [isAddingNewCategory, setIsAddingNewCategory] = useState(false);
-  const [newCategoryName, setNewCategoryName] = useState('');
+  // Issues and Resource Types List State
+  const [issuesList, setIssuesList] = useState(() => {
+    const local = localStorage.getItem('rapha-cares-issues');
+    return local ? JSON.parse(local) : (issues && issues.length > 0 ? issues : DEFAULT_ISSUES);
+  });
 
-  // Resource Search & Filter in Admin
+  const [typesList, setTypesList] = useState(() => {
+    const local = localStorage.getItem('rapha-cares-resource-types');
+    return local ? JSON.parse(local) : (resourceTypes && resourceTypes.length > 0 ? resourceTypes : DEFAULT_RESOURCE_TYPES);
+  });
+
+  const [crisisList, setCrisisList] = useState(() => {
+    const local = localStorage.getItem('rapha-cares-crisis-lines');
+    return local ? JSON.parse(local) : (crisisLines && crisisLines.length > 0 ? crisisLines : DEFAULT_CRISIS_LINES);
+  });
+
+  // Custom Category / Issue / Type Inline inputs
+  const [isAddingNewIssue, setIsAddingNewIssue] = useState(false);
+  const [newIssueName, setNewIssueName] = useState('');
+  const [isAddingNewType, setIsAddingNewType] = useState(false);
+  const [newTypeName, setNewTypeName] = useState('');
+
+  // Search & Filter in Admin
   const [resourceSearch, setResourceSearch] = useState('');
-  const [resourceCategoryFilter, setResourceCategoryFilter] = useState('All');
+  const [resourceIssueFilter, setResourceIssueFilter] = useState('All');
+  const [resourceTypeFilter, setResourceTypeFilter] = useState('All');
+  const [crisisSearch, setCrisisSearch] = useState('');
+  const [crisisRegionFilter, setCrisisRegionFilter] = useState('All');
 
   // Provider photo upload state
   const [showUrlInput, setShowUrlInput] = useState(false);
@@ -162,32 +227,42 @@ export default function AdminPage({
   const [teamUploadError, setTeamUploadError] = useState('');
   const [teamIsDragging, setTeamIsDragging] = useState(false);
 
-  // Resource photo upload state
-  const [resourceShowUrlInput, setResourceShowUrlInput] = useState(false);
-  const [resourceIsUploading, setResourceIsUploading] = useState(false);
-  const [resourceUploadError, setResourceUploadError] = useState('');
-  const [resourceIsDragging, setResourceIsDragging] = useState(false);
+  // Resource multi-file upload state (PDF, Image, Video)
+  const [resourceFileUploading, setResourceFileUploading] = useState(false);
+  const [resourceFileError, setResourceFileError] = useState('');
+  const [resourceFileDragging, setResourceFileDragging] = useState(false);
+  const [resourceCoverDragging, setResourceCoverDragging] = useState(false);
+  const [resourceShowCoverUrl, setResourceShowCoverUrl] = useState(false);
 
-  // Keep settingsForm in sync if siteSettings changes externally
+  // Sync settingsForm if external siteSettings changes
   useEffect(() => {
     setSettingsForm(siteSettings);
   }, [siteSettings]);
 
-  // Combine categories from DEFAULT, prop categories, and any categories present in resources
-  const availableCategories = useMemo(() => {
-    const set = new Set([...categories, ...DEFAULT_RESOURCE_CATEGORIES]);
+  // Combine unique issues and types
+  const availableIssues = useMemo(() => {
+    const set = new Set([...issuesList, ...DEFAULT_ISSUES]);
     resources.forEach((r) => {
-      if (r.category && r.category.trim()) set.add(r.category.trim());
+      if (r.issue && r.issue.trim()) set.add(r.issue.trim());
     });
     return Array.from(set);
-  }, [categories, resources]);
+  }, [issuesList, resources]);
+
+  const availableTypes = useMemo(() => {
+    const set = new Set([...typesList, ...DEFAULT_RESOURCE_TYPES]);
+    resources.forEach((r) => {
+      if (r.type && r.type.trim()) set.add(r.type.trim());
+      else if (r.category && r.category.trim()) set.add(r.category.trim());
+    });
+    return Array.from(set);
+  }, [typesList, resources]);
 
   // Check authentication
   const isAuthenticated = isSupabaseConfigured()
     ? !!session && session.user?.email?.toLowerCase() === 'weareraphacares@gmail.com'
     : localStorage.getItem('rapha-cares-local-auth') === 'true';
 
-  // Load prayer requests when authenticated
+  // Load prayer requests
   useEffect(() => {
     if (!isAuthenticated) return;
 
@@ -291,32 +366,13 @@ export default function AdminPage({
     }
   }
 
-  async function handleDeletePrayer(id) {
-    if (!confirm('Are you sure you want to delete this prayer request?')) return;
-    try {
-      if (isSupabaseConfigured()) {
-        const { error } = await supabase.from('prayer_requests').delete().eq('id', id);
-        if (error) throw error;
-      } else {
-        const local = JSON.parse(localStorage.getItem('rapha-cares-local-prayers') || '[]');
-        const updated = local.filter((p) => p.id !== id);
-        localStorage.setItem('rapha-cares-local-prayers', JSON.stringify(updated));
-      }
-      setPrayers((prev) => prev.filter((p) => p.id !== id));
-      showToast('Prayer request deleted.');
-    } catch (err) {
-      console.error('Error deleting prayer request:', err);
-      alert('Failed to delete prayer request.');
-    }
-  }
-
   // --- Image Handlers ---
   const processImageFile = async (file, type) => {
     if (!file.type.startsWith('image/')) {
       const err = 'Please select a valid image file (PNG, JPG, WEBP).';
       if (type === 'provider') setUploadError(err);
       else if (type === 'team') setTeamUploadError(err);
-      else setResourceUploadError(err);
+      else setResourceFileError(err);
       return;
     }
 
@@ -326,9 +382,6 @@ export default function AdminPage({
     } else if (type === 'team') {
       setTeamIsUploading(true);
       setTeamUploadError('');
-    } else {
-      setResourceIsUploading(true);
-      setResourceUploadError('');
     }
 
     try {
@@ -341,15 +394,89 @@ export default function AdminPage({
       const msg = 'Failed to process image. Please try again.';
       if (type === 'provider') setUploadError(msg);
       else if (type === 'team') setTeamUploadError(msg);
-      else setResourceUploadError(msg);
+      else setResourceFileError(msg);
     } finally {
       if (type === 'provider') setIsUploading(false);
       else if (type === 'team') setTeamIsUploading(false);
-      else setResourceIsUploading(false);
     }
   };
 
-  // --- Form updaters ---
+  // --- Multi-format Resource File Upload (PDF, JPEG, Video) ---
+  const handleResourceAttachment = (file) => {
+    if (!file) return;
+    setResourceFileError('');
+    setResourceFileUploading(true);
+
+    try {
+      const fileName = file.name;
+      const fileMime = file.type || '';
+      let detectedType = 'file';
+
+      if (fileMime === 'application/pdf' || fileName.toLowerCase().endsWith('.pdf')) {
+        detectedType = 'pdf';
+      } else if (fileMime.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif)$/i.test(fileName)) {
+        detectedType = 'image';
+      } else if (fileMime.startsWith('video/') || /\.(mp4|webm|mov|ogg)$/i.test(fileName)) {
+        detectedType = 'video';
+      }
+
+      // Check size limit: 25MB for local base64 storage
+      if (file.size > 25 * 1024 * 1024) {
+        setResourceFileError(
+          'File exceeds 25MB. For very large video or media files, paste an external link or YouTube/Vimeo URL.'
+        );
+        setResourceFileUploading(false);
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const dataUrl = e.target.result;
+        setResourceForm((prev) => {
+          // If title is currently blank, auto-fill from filename
+          const suggestedTitle =
+            prev.title ||
+            fileName
+              .replace(/\.[^/.]+$/, '')
+              .replace(/[-_]/g, ' ')
+              .replace(/\b\w/g, (c) => c.toUpperCase());
+
+          // If type is worksheet and file is PDF, keep it; if video, auto-set type to Video
+          let suggestedType = prev.type;
+          if (detectedType === 'video' && suggestedType !== 'Video') suggestedType = 'Video';
+          if (detectedType === 'pdf' && !suggestedType) suggestedType = 'Worksheet';
+
+          return {
+            ...prev,
+            title: suggestedTitle,
+            type: suggestedType,
+            category: suggestedType,
+            fileUrl: dataUrl,
+            fileName: fileName,
+            fileType: detectedType,
+            fileSize: `${(file.size / 1024 / 1024).toFixed(1)} MB`,
+            // If it's an image, also auto-set as thumbnail preview if empty
+            imageUrl: detectedType === 'image' && !prev.imageUrl ? dataUrl : prev.imageUrl,
+          };
+        });
+        setResourceFileUploading(false);
+        showToast(`Uploaded ${detectedType.toUpperCase()} file: ${fileName}`);
+      };
+
+      reader.onerror = () => {
+        setResourceFileError('Failed to read attached file.');
+        setResourceFileUploading(false);
+      };
+
+      reader.readAsDataURL(file);
+    } catch (err) {
+      console.error('File attachment error:', err);
+      setResourceFileError('An error occurred during file upload.');
+      setResourceFileUploading(false);
+    }
+  };
+
+  // --- Form Updaters ---
   function updateProviderForm(field, value) {
     setProviderForm((prev) => ({ ...prev, [field]: value }));
   }
@@ -366,77 +493,132 @@ export default function AdminPage({
     setSettingsForm((prev) => ({ ...prev, [field]: value }));
   }
 
-  // --- Category Management ---
-  function handleAddNewCategory(nameToAdd) {
-    const trimmed = (nameToAdd || newCategoryName).trim();
-    if (!trimmed) return;
-    if (!availableCategories.includes(trimmed)) {
-      const updated = [...availableCategories, trimmed];
-      if (setCategories) setCategories(updated);
-      localStorage.setItem('rapha-cares-categories', JSON.stringify(updated));
-    }
-    updateResourceForm('category', trimmed);
-    setNewCategoryName('');
-    setIsAddingNewCategory(false);
-    showToast(`Category "${trimmed}" added!`);
+  function updateCrisisForm(field, value) {
+    setCrisisForm((prev) => ({ ...prev, [field]: value }));
   }
 
-  function handleDeleteCategory(catToDelete) {
+  // --- Issue / Section Management ---
+  function handleAddNewIssue(nameToAdd) {
+    const trimmed = (nameToAdd || newIssueName).trim();
+    if (!trimmed) return;
+    if (!issuesList.includes(trimmed)) {
+      const updated = [...issuesList, trimmed];
+      setIssuesList(updated);
+      if (setIssues) setIssues(updated);
+      localStorage.setItem('rapha-cares-issues', JSON.stringify(updated));
+    }
+    updateResourceForm('issue', trimmed);
+    setNewIssueName('');
+    setIsAddingNewIssue(false);
+    showToast(`Issue section "${trimmed}" created!`);
+  }
+
+  function handleDeleteIssue(issueToDelete) {
     const hasResources = resources.some(
-      (r) => r.category?.toLowerCase() === catToDelete.toLowerCase()
+      (r) => (r.issue || '').toLowerCase() === issueToDelete.toLowerCase()
     );
     if (hasResources) {
-      alert(`Cannot delete category "${catToDelete}" because there are resources currently using it.`);
+      alert(`Cannot delete section "${issueToDelete}" because resources are currently assigned to it.`);
       return;
     }
-    if (!confirm(`Are you sure you want to remove the category "${catToDelete}"?`)) return;
+    if (!confirm(`Are you sure you want to remove the section "${issueToDelete}"?`)) return;
 
-    const updated = availableCategories.filter((c) => c !== catToDelete);
-    if (setCategories) setCategories(updated);
-    localStorage.setItem('rapha-cares-categories', JSON.stringify(updated));
-    showToast(`Category "${catToDelete}" removed.`);
+    const updated = issuesList.filter((i) => i !== issueToDelete);
+    setIssuesList(updated);
+    if (setIssues) setIssues(updated);
+    localStorage.setItem('rapha-cares-issues', JSON.stringify(updated));
+    showToast(`Section "${issueToDelete}" removed.`);
   }
 
-  // --- Save / Delete Resource ---
+  // --- Resource Type Management ---
+  function handleAddNewType(nameToAdd) {
+    const trimmed = (nameToAdd || newTypeName).trim();
+    if (!trimmed) return;
+    if (!typesList.includes(trimmed)) {
+      const updated = [...typesList, trimmed];
+      setTypesList(updated);
+      if (setResourceTypes) setResourceTypes(updated);
+      localStorage.setItem('rapha-cares-resource-types', JSON.stringify(updated));
+    }
+    updateResourceForm('type', trimmed);
+    updateResourceForm('category', trimmed);
+    setNewTypeName('');
+    setIsAddingNewType(false);
+    showToast(`Resource type "${trimmed}" created!`);
+  }
+
+  function handleDeleteType(typeToDelete) {
+    const hasResources = resources.some(
+      (r) => (r.type || r.category || '').toLowerCase() === typeToDelete.toLowerCase()
+    );
+    if (hasResources) {
+      alert(`Cannot delete type "${typeToDelete}" because resources are currently using it.`);
+      return;
+    }
+    if (!confirm(`Are you sure you want to remove the resource type "${typeToDelete}"?`)) return;
+
+    const updated = typesList.filter((t) => t !== typeToDelete);
+    setTypesList(updated);
+    if (setResourceTypes) setResourceTypes(updated);
+    localStorage.setItem('rapha-cares-resource-types', JSON.stringify(updated));
+    showToast(`Resource type "${typeToDelete}" removed.`);
+  }
+
+  // --- Save / Delete Resource (NO REQUIRED FIELDS) ---
   async function saveResource(e) {
     e.preventDefault();
     try {
-      let finalCategory = resourceForm.category;
-      if (isAddingNewCategory && newCategoryName.trim()) {
-        finalCategory = newCategoryName.trim();
-        handleAddNewCategory(finalCategory);
+      let finalIssue = resourceForm.issue;
+      if (isAddingNewIssue && newIssueName.trim()) {
+        finalIssue = newIssueName.trim();
+        handleAddNewIssue(finalIssue);
       }
+
+      let finalType = resourceForm.type || resourceForm.category || 'Worksheet';
+      if (isAddingNewType && newTypeName.trim()) {
+        finalType = newTypeName.trim();
+        handleAddNewType(finalType);
+      }
+
+      // Title is flexible: fallback to filename or 'Untitled Resource' if left empty
+      const finalTitle =
+        resourceForm.title?.trim() || resourceForm.fileName || 'Untitled Resource';
 
       const payload = {
         ...resourceForm,
-        category: finalCategory,
+        title: finalTitle,
+        issue: finalIssue || 'General',
+        type: finalType,
+        category: finalType,
       };
 
       if (isSupabaseConfigured()) {
         const dbPayload = {
           title: payload.title,
-          author: payload.author,
-          note: payload.note,
-          category: payload.category,
-          link_url: payload.linkUrl,
-          // Optional columns if schema updated:
+          author: payload.author || null,
+          note: payload.note || payload.about || null,
+          category: payload.category || payload.type || null,
+          link_url: payload.linkUrl || null,
           button_label: payload.buttonLabel || null,
           image_url: payload.imageUrl || null,
           badge: payload.badge || null,
         };
 
         if (editingResourceId) {
-          // Attempt update with all fields, fallback to standard fields if column error
-          let { error } = await supabase.from('resources').update(dbPayload).eq('id', editingResourceId);
+          let { error } = await supabase
+            .from('resources')
+            .update(dbPayload)
+            .eq('id', editingResourceId);
+
           if (error && error.message?.includes('column')) {
-            const fallbackDbPayload = {
+            const fb = {
               title: payload.title,
-              author: payload.author,
-              note: payload.note,
-              category: payload.category,
-              link_url: payload.linkUrl,
+              author: payload.author || null,
+              note: payload.note || payload.about || null,
+              category: payload.category || null,
+              link_url: payload.linkUrl || null,
             };
-            const fbResult = await supabase.from('resources').update(fallbackDbPayload).eq('id', editingResourceId);
+            const fbResult = await supabase.from('resources').update(fb).eq('id', editingResourceId);
             if (fbResult.error) throw fbResult.error;
           } else if (error) {
             throw error;
@@ -450,14 +632,14 @@ export default function AdminPage({
         } else {
           let { data, error } = await supabase.from('resources').insert([dbPayload]).select();
           if (error && error.message?.includes('column')) {
-            const fallbackDbPayload = {
+            const fb = {
               title: payload.title,
-              author: payload.author,
-              note: payload.note,
-              category: payload.category,
-              link_url: payload.linkUrl,
+              author: payload.author || null,
+              note: payload.note || payload.about || null,
+              category: payload.category || null,
+              link_url: payload.linkUrl || null,
             };
-            const fbResult = await supabase.from('resources').insert([fallbackDbPayload]).select();
+            const fbResult = await supabase.from('resources').insert([fb]).select();
             if (fbResult.error) throw fbResult.error;
             data = fbResult.data;
           } else if (error) {
@@ -468,10 +650,6 @@ export default function AdminPage({
             const newRes = {
               ...payload,
               id: data[0].id,
-              linkUrl: data[0].link_url || payload.linkUrl,
-              imageUrl: data[0].image_url || payload.imageUrl,
-              buttonLabel: data[0].button_label || payload.buttonLabel,
-              badge: data[0].badge || payload.badge,
             };
             const updatedList = [...resources, newRes];
             setResources(updatedList);
@@ -479,7 +657,7 @@ export default function AdminPage({
           }
         }
       } else {
-        // Local mode
+        // Local Mode
         const localId = editingResourceId ?? genId();
         const localPayload = { ...payload, id: localId };
         let updatedList;
@@ -496,14 +674,13 @@ export default function AdminPage({
 
       setResourceForm(EMPTY_RESOURCE);
       setEditingResourceId(null);
-      setResourceShowUrlInput(false);
-      setResourceUploadError('');
-      setIsAddingNewCategory(false);
-      setNewCategoryName('');
+      setResourceFileError('');
+      setIsAddingNewIssue(false);
+      setIsAddingNewType(false);
       showToast(editingResourceId ? 'Resource updated successfully!' : 'Resource added successfully!');
     } catch (err) {
       console.error('Error saving resource:', err);
-      alert('Failed to save resource. Please verify database permissions and credentials.');
+      alert('Failed to save resource. Please check your data connection or credentials.');
     }
   }
 
@@ -511,18 +688,24 @@ export default function AdminPage({
     setResourceForm({
       title: r.title || '',
       author: r.author || '',
-      note: r.note || '',
-      category: r.category || 'Books',
+      note: r.note || r.about || '',
+      about: r.about || r.note || '',
+      issue: r.issue || 'Anxiety',
+      type: r.type || r.category || 'Worksheet',
+      category: r.category || r.type || 'Worksheet',
       linkUrl: r.linkUrl || '',
       buttonLabel: r.buttonLabel || '',
       imageUrl: r.imageUrl || '',
+      fileUrl: r.fileUrl || '',
+      fileType: r.fileType || '',
+      fileName: r.fileName || '',
+      fileSize: r.fileSize || '',
       badge: r.badge || '',
     });
     setEditingResourceId(r.id);
-    const hasExternalUrl = !!r.imageUrl && (r.imageUrl.startsWith('http://') || r.imageUrl.startsWith('https://'));
-    setResourceShowUrlInput(hasExternalUrl);
-    setResourceUploadError('');
-    setIsAddingNewCategory(false);
+    setResourceFileError('');
+    setIsAddingNewIssue(false);
+    setIsAddingNewType(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
@@ -547,11 +730,13 @@ export default function AdminPage({
     }
   }
 
-  // --- Save / Delete Practitioner ---
+  // --- Save / Delete Practitioner (PRICE IS NOT REQUIRED) ---
   async function saveProvider(e) {
     e.preventDefault();
     try {
-      const payload = { ...providerForm };
+      // Ensure name has at least a fallback
+      const finalName = providerForm.name?.trim() || 'Practitioner';
+      const payload = { ...providerForm, name: finalName };
 
       if (isSupabaseConfigured()) {
         const dbPayload = { ...payload };
@@ -559,19 +744,26 @@ export default function AdminPage({
         delete dbPayload.imageUrl;
 
         if (editingProviderId) {
-          const { error } = await supabase.from('providers').update(dbPayload).eq('id', editingProviderId);
+          const { error } = await supabase
+            .from('providers')
+            .update(dbPayload)
+            .eq('id', editingProviderId);
           if (error) throw error;
 
           const updatedPayload = { ...payload, id: editingProviderId };
           if (payload.role === 'Psychiatrist') {
-            const upPsych = psychiatrists.map((p) => (p.id === editingProviderId ? updatedPayload : p));
+            const upPsych = psychiatrists.map((p) =>
+              p.id === editingProviderId ? updatedPayload : p
+            );
             const upTherap = therapists.filter((p) => p.id !== editingProviderId);
             setPsychiatrists(upPsych);
             setTherapists(upTherap);
             localStorage.setItem('rapha-cares-psychiatrists', JSON.stringify(upPsych));
             localStorage.setItem('rapha-cares-therapists', JSON.stringify(upTherap));
           } else {
-            const upTherap = therapists.map((p) => (p.id === editingProviderId ? updatedPayload : p));
+            const upTherap = therapists.map((p) =>
+              p.id === editingProviderId ? updatedPayload : p
+            );
             const upPsych = psychiatrists.filter((p) => p.id !== editingProviderId);
             setTherapists(upTherap);
             setPsychiatrists(upPsych);
@@ -579,7 +771,10 @@ export default function AdminPage({
             localStorage.setItem('rapha-cares-psychiatrists', JSON.stringify(upPsych));
           }
         } else {
-          const { data, error } = await supabase.from('providers').insert([dbPayload]).select();
+          const { data, error } = await supabase
+            .from('providers')
+            .insert([dbPayload])
+            .select();
           if (error) throw error;
           if (data && data[0]) {
             const returned = { ...data[0], imageUrl: data[0].image_url };
@@ -631,18 +826,20 @@ export default function AdminPage({
 
   function editProvider(p) {
     setProviderForm({
-      name: p.name,
-      role: p.role,
-      credentials: p.credentials,
-      location: p.location,
-      focus: p.focus,
-      price: p.price,
-      bio: p.bio,
-      calendly: p.calendly,
+      name: p.name || '',
+      role: p.role || 'Therapist',
+      credentials: p.credentials || '',
+      location: p.location || '',
+      focus: p.focus || '',
+      price: p.price || '',
+      bio: p.bio || '',
+      calendly: p.calendly || '',
       imageUrl: p.imageUrl || '',
     });
     setEditingProviderId(p.id);
-    const hasExternalUrl = !!p.imageUrl && (p.imageUrl.startsWith('http://') || p.imageUrl.startsWith('https://'));
+    const hasExternalUrl =
+      !!p.imageUrl &&
+      (p.imageUrl.startsWith('http://') || p.imageUrl.startsWith('https://'));
     setShowUrlInput(hasExternalUrl);
     setUploadError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -676,6 +873,66 @@ export default function AdminPage({
     }
   }
 
+  // --- Crisis Lines Management ---
+  function saveCrisisLine(e) {
+    e.preventDefault();
+    const finalName = crisisForm.name?.trim() || 'Crisis Support Line';
+    const id = editingCrisisId || `custom-${Date.now()}`;
+    const payload = {
+      ...crisisForm,
+      id,
+      name: finalName,
+      region: crisisForm.region || 'National',
+    };
+
+    let updated;
+    if (editingCrisisId) {
+      updated = crisisList.map((c) => (c.id === editingCrisisId ? payload : c));
+    } else {
+      updated = [payload, ...crisisList];
+    }
+
+    setCrisisList(updated);
+    if (setCrisisLines) setCrisisLines(updated);
+    localStorage.setItem('rapha-cares-crisis-lines', JSON.stringify(updated));
+
+    setCrisisForm(EMPTY_CRISIS_LINE);
+    setEditingCrisisId(null);
+    showToast(editingCrisisId ? 'Crisis line updated!' : 'New crisis line added to directory!');
+  }
+
+  function editCrisisLine(line) {
+    setCrisisForm({ ...line });
+    setEditingCrisisId(line.id);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function deleteCrisisLine(id) {
+    if (!confirm('Are you sure you want to remove this crisis line?')) return;
+    const updated = crisisList.filter((c) => c.id !== id);
+    setCrisisList(updated);
+    if (setCrisisLines) setCrisisLines(updated);
+    localStorage.setItem('rapha-cares-crisis-lines', JSON.stringify(updated));
+    if (editingCrisisId === id) {
+      setCrisisForm(EMPTY_CRISIS_LINE);
+      setEditingCrisisId(null);
+    }
+    showToast('Crisis line removed.');
+  }
+
+  function resetCrisisLinesToDefault() {
+    if (
+      !confirm(
+        'Restore the official verified Canadian National and Provincial crisis lines directory?'
+      )
+    )
+      return;
+    setCrisisList(DEFAULT_CRISIS_LINES);
+    if (setCrisisLines) setCrisisLines(DEFAULT_CRISIS_LINES);
+    localStorage.setItem('rapha-cares-crisis-lines', JSON.stringify(DEFAULT_CRISIS_LINES));
+    showToast('Directory reset to verified Canadian defaults.');
+  }
+
   // --- Save / Delete Team Member ---
   async function saveTeamMember(e) {
     e.preventDefault();
@@ -688,13 +945,21 @@ export default function AdminPage({
         delete dbPayload.imageUrl;
 
         if (editingTeamId) {
-          const { error } = await supabase.from('team_members').update(dbPayload).eq('id', editingTeamId);
+          const { error } = await supabase
+            .from('team_members')
+            .update(dbPayload)
+            .eq('id', editingTeamId);
           if (error) throw error;
-          const up = team.map((t) => (t.id === editingTeamId ? { ...payload, id: editingTeamId } : t));
+          const up = team.map((t) =>
+            t.id === editingTeamId ? { ...payload, id: editingTeamId } : t
+          );
           setTeam(up);
           localStorage.setItem('rapha-cares-team', JSON.stringify(up));
         } else {
-          const { data, error } = await supabase.from('team_members').insert([dbPayload]).select();
+          const { data, error } = await supabase
+            .from('team_members')
+            .insert([dbPayload])
+            .select();
           if (error) throw error;
           if (data && data[0]) {
             const up = [...team, { ...data[0], imageUrl: data[0].image_url }];
@@ -731,7 +996,9 @@ export default function AdminPage({
       imageUrl: member.imageUrl || '',
     });
     setEditingTeamId(member.id);
-    const hasExternalUrl = !!member.imageUrl && (member.imageUrl.startsWith('http://') || member.imageUrl.startsWith('https://'));
+    const hasExternalUrl =
+      !!member.imageUrl &&
+      (member.imageUrl.startsWith('http://') || member.imageUrl.startsWith('https://'));
     setTeamShowUrlInput(hasExternalUrl);
     setTeamUploadError('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -773,19 +1040,49 @@ export default function AdminPage({
   // Filtered resources for Admin view
   const adminFilteredResources = useMemo(() => {
     return resources.filter((item) => {
-      const matchesCat =
-        resourceCategoryFilter === 'All' ||
-        item.category?.toLowerCase() === resourceCategoryFilter.toLowerCase();
+      const matchesIssue =
+        resourceIssueFilter === 'All' ||
+        (item.issue || '').toLowerCase() === resourceIssueFilter.toLowerCase();
+      const matchesType =
+        resourceTypeFilter === 'All' ||
+        (item.type || item.category || '').toLowerCase() === resourceTypeFilter.toLowerCase();
+
       const q = resourceSearch.toLowerCase().trim();
       const matchesQuery =
         !q ||
-        item.title?.toLowerCase().includes(q) ||
-        item.author?.toLowerCase().includes(q) ||
-        item.note?.toLowerCase().includes(q) ||
-        item.category?.toLowerCase().includes(q);
-      return matchesCat && matchesQuery;
+        (item.title && item.title.toLowerCase().includes(q)) ||
+        (item.author && item.author.toLowerCase().includes(q)) ||
+        (item.note && item.note.toLowerCase().includes(q)) ||
+        (item.about && item.about.toLowerCase().includes(q)) ||
+        (item.issue && item.issue.toLowerCase().includes(q)) ||
+        (item.type && item.type.toLowerCase().includes(q));
+
+      return matchesIssue && matchesType && matchesQuery;
     });
-  }, [resources, resourceCategoryFilter, resourceSearch]);
+  }, [resources, resourceIssueFilter, resourceTypeFilter, resourceSearch]);
+
+  // Filtered crisis lines for Admin view
+  const adminFilteredCrisisLines = useMemo(() => {
+    return crisisList.filter((line) => {
+      const matchesRegion =
+        crisisRegionFilter === 'All' ||
+        (line.region || '').toLowerCase() === crisisRegionFilter.toLowerCase();
+
+      const q = crisisSearch.toLowerCase().trim();
+      const matchesQuery =
+        !q ||
+        (line.name && line.name.toLowerCase().includes(q)) ||
+        (line.region && line.region.toLowerCase().includes(q)) ||
+        (line.category && line.category.toLowerCase().includes(q)) ||
+        (line.phone && line.phone.toLowerCase().includes(q)) ||
+        (line.text && line.text.toLowerCase().includes(q));
+
+      return matchesRegion && matchesQuery;
+    });
+  }, [crisisList, crisisRegionFilter, crisisSearch]);
+
+  // Daily Scripture for today
+  const todayScripture = getDailyVerse();
 
   // Render Login Card if not authenticated
   if (!isAuthenticated) {
@@ -793,7 +1090,9 @@ export default function AdminPage({
       <div className="flex min-h-[75vh] items-center justify-center bg-stone-50 px-4 py-16">
         <div className="w-full max-w-md overflow-hidden rounded-3xl border border-stone-100 bg-white p-8 shadow-xl shadow-stone-100/50 animate-fade-in">
           <div className="mb-6 text-center">
-            <h1 className="font-display text-3xl font-semibold text-rc-terracotta-dark">Admin Access</h1>
+            <h1 className="font-display text-3xl font-semibold text-rc-terracotta-dark">
+              Admin Access
+            </h1>
             <p className="mt-2 text-sm text-stone-500">
               {isSupabaseConfigured()
                 ? 'Sign in with your admin credentials.'
@@ -881,7 +1180,9 @@ export default function AdminPage({
             <p className="text-sm text-stone-500 mt-1">
               Logged in as{' '}
               <strong className="text-rc-terracotta">
-                {isSupabaseConfigured() ? session?.user?.email : 'Founder / Administrator (Local Mode)'}
+                {isSupabaseConfigured()
+                  ? session?.user?.email
+                  : 'Founder / Administrator (Local Mode)'}
               </strong>
             </p>
           </div>
@@ -934,13 +1235,37 @@ export default function AdminPage({
             }`}
           >
             <Layers className="h-4 w-4" />
-            <span>Resources & Media</span>
+            <span>Resources by Issue & Format</span>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                activeTab === 'resources' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
+                activeTab === 'resources'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-stone-100 text-stone-600'
               }`}
             >
               {resources.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('crisis')}
+            className={`inline-flex items-center gap-2 rounded-2xl px-5 py-3 text-sm font-semibold transition-all ${
+              activeTab === 'crisis'
+                ? 'bg-rc-terracotta text-white shadow-sm'
+                : 'bg-white text-stone-600 hover:bg-stone-100 border border-stone-200/60'
+            }`}
+          >
+            <PhoneCall className="h-4 w-4" />
+            <span>Crisis & Immediate Support</span>
+            <span
+              className={`rounded-full px-2 py-0.5 text-xs font-bold ${
+                activeTab === 'crisis'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-stone-100 text-stone-600'
+              }`}
+            >
+              {crisisList.length}
             </span>
           </button>
 
@@ -957,7 +1282,9 @@ export default function AdminPage({
             <span>Practitioners</span>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                activeTab === 'practitioners' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
+                activeTab === 'practitioners'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-stone-100 text-stone-600'
               }`}
             >
               {allProviders.length}
@@ -977,7 +1304,9 @@ export default function AdminPage({
             <span>Team Members</span>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                activeTab === 'team' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
+                activeTab === 'team'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-stone-100 text-stone-600'
               }`}
             >
               {team.length}
@@ -997,7 +1326,9 @@ export default function AdminPage({
             <span>Prayer Requests</span>
             <span
               className={`rounded-full px-2 py-0.5 text-xs font-bold ${
-                activeTab === 'prayers' ? 'bg-white/20 text-white' : 'bg-stone-100 text-stone-600'
+                activeTab === 'prayers'
+                  ? 'bg-white/20 text-white'
+                  : 'bg-stone-100 text-stone-600'
               }`}
             >
               {prayers.length}
@@ -1014,112 +1345,181 @@ export default function AdminPage({
             }`}
           >
             <Settings className="h-4 w-4" />
-            <span>Site Content & Settings</span>
+            <span>Site Content & Daily Verse</span>
           </button>
         </div>
 
-        {/* TAB 1: RESOURCES & MEDIA */}
+        {/* ===================== TAB 1: RESOURCES BY ISSUE & FORMAT ===================== */}
         {activeTab === 'resources' && (
           <div className="space-y-8 animate-fade-in">
-            {/* Category Quick Manager Header Bar */}
-            <div className="section-arch-card p-6">
-              <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
-                <div>
-                  <h3 className="font-display text-lg font-semibold text-stone-800">
-                    Category Directory
-                  </h3>
-                  <p className="text-xs text-stone-500">
-                    You have total freedom to create new resource categories at any time without asking a developer.
-                  </p>
+            {/* 1. Quick Issue & Type Managers */}
+            <div className="grid gap-6 sm:grid-cols-2">
+              {/* Section / Issue Directory Manager */}
+              <div className="section-arch-card p-5">
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  <div>
+                    <h3 className="font-display text-base font-semibold text-stone-800">
+                      Sections by Issue / Life Area
+                    </h3>
+                    <p className="text-xxs text-stone-500">
+                      Create sections like Anxiety, Depression, Grief, Marriage, etc.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingNewIssue(!isAddingNewIssue)}
+                    className="btn-primary-sm py-1 px-3 text-xs inline-flex items-center gap-1"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{isAddingNewIssue ? 'Close' : 'Add Section'}</span>
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAddingNewCategory(!isAddingNewCategory)}
-                  className="btn-primary-sm inline-flex items-center gap-1.5"
-                >
-                  <Plus className="h-4 w-4" />
-                  <span>{isAddingNewCategory ? 'Close' : 'Add Custom Category'}</span>
-                </button>
+
+                {isAddingNewIssue && (
+                  <div className="my-3 flex gap-2 p-2.5 rounded-xl bg-rc-sand-warm/30 border border-rc-dusty/40">
+                    <input
+                      type="text"
+                      placeholder="e.g. Grief, Marriage, Trauma..."
+                      value={newIssueName}
+                      onChange={(e) => setNewIssueName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddNewIssue();
+                        }
+                      }}
+                      className="input-field text-xs flex-1"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddNewIssue()}
+                      className="btn-primary-sm py-1 px-3 text-xs"
+                    >
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {availableIssues.map((issue) => {
+                    const count = resources.filter(
+                      (r) => (r.issue || '').toLowerCase() === issue.toLowerCase()
+                    ).length;
+                    const canDelete = count === 0;
+
+                    return (
+                      <span
+                        key={issue}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white border border-stone-200/80 px-2.5 py-0.5 text-xs text-stone-700 shadow-2xs"
+                      >
+                        <span className="font-semibold">{issue}</span>
+                        <span className="text-stone-400 text-xxs">({count})</span>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteIssue(issue)}
+                            className="text-stone-400 hover:text-red-500 ml-0.5"
+                            title="Remove unused section"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Add Custom Category Box */}
-              {isAddingNewCategory && (
-                <div className="mb-4 flex flex-wrap items-center gap-2 p-4 rounded-2xl bg-rc-sand-warm/30 border border-rc-dusty/40">
-                  <input
-                    type="text"
-                    placeholder="E.g., Podcasts, Articles, Workbooks, Crisis Lines..."
-                    value={newCategoryName}
-                    onChange={(e) => setNewCategoryName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddNewCategory();
-                      }
-                    }}
-                    className="input-field flex-1 max-w-sm"
-                    autoFocus
-                  />
+              {/* Resource Types / Formats Directory Manager */}
+              <div className="section-arch-card p-5">
+                <div className="flex items-center justify-between gap-3 mb-2">
+                  <div>
+                    <h3 className="font-display text-base font-semibold text-stone-800">
+                      Resource Formats & Types
+                    </h3>
+                    <p className="text-xxs text-stone-500">
+                      Add any custom type (e.g. Worksheets, Videos, Books) yourself anytime.
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => handleAddNewCategory()}
-                    className="btn-primary-sm"
+                    onClick={() => setIsAddingNewType(!isAddingNewType)}
+                    className="btn-primary-sm py-1 px-3 text-xs inline-flex items-center gap-1"
                   >
-                    Save Category
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsAddingNewCategory(false);
-                      setNewCategoryName('');
-                    }}
-                    className="text-xs font-semibold text-stone-500 hover:text-stone-700 px-3 py-2"
-                  >
-                    Cancel
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>{isAddingNewType ? 'Close' : 'Add Type'}</span>
                   </button>
                 </div>
-              )}
 
-              {/* Active Category Badges */}
-              <div className="flex flex-wrap gap-2 pt-1">
-                {availableCategories.map((cat) => {
-                  const count = resources.filter(
-                    (r) => r.category?.toLowerCase() === cat.toLowerCase()
-                  ).length;
-                  const isRemovable = !['Books', 'Sermons', 'Music'].includes(cat) && count === 0;
-
-                  return (
-                    <span
-                      key={cat}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-white border border-stone-200/80 px-3 py-1 text-xs font-medium text-stone-700 shadow-sm"
+                {isAddingNewType && (
+                  <div className="my-3 flex gap-2 p-2.5 rounded-xl bg-rc-sand-warm/30 border border-rc-dusty/40">
+                    <input
+                      type="text"
+                      placeholder="e.g. Worksheet, Audio Guide, Study Plan..."
+                      value={newTypeName}
+                      onChange={(e) => setNewTypeName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddNewType();
+                        }
+                      }}
+                      className="input-field text-xs flex-1"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAddNewType()}
+                      className="btn-primary-sm py-1 px-3 text-xs"
                     >
-                      {getCategoryIcon(cat, 'h-3.5 w-3.5 text-rc-terracotta')}
-                      <span className="font-semibold">{cat}</span>
-                      <span className="text-stone-400">({count})</span>
-                      {isRemovable && (
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteCategory(cat)}
-                          title="Remove empty category"
-                          className="text-stone-400 hover:text-red-500 ml-1 transition-colors"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </span>
-                  );
-                })}
+                      Save
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 pt-2">
+                  {availableTypes.map((type) => {
+                    const count = resources.filter(
+                      (r) =>
+                        (r.type || r.category || '').toLowerCase() === type.toLowerCase()
+                    ).length;
+                    const canDelete = count === 0;
+
+                    return (
+                      <span
+                        key={type}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-white border border-stone-200/80 px-2.5 py-0.5 text-xs text-stone-700 shadow-2xs"
+                      >
+                        {getCategoryIcon(type, 'h-3 w-3 text-rc-terracotta')}
+                        <span className="font-semibold">{type}</span>
+                        <span className="text-stone-400 text-xxs">({count})</span>
+                        {canDelete && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteType(type)}
+                            className="text-stone-400 hover:text-red-500 ml-0.5"
+                            title="Remove unused type"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        )}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            {/* Add / Edit Resource Form */}
+            {/* 2. Add / Edit Resource Form (NO REQUIRED FIELDS) */}
             <section className="section-arch-card overflow-hidden">
               <div className="arch-header flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-xl text-rc-terracotta-dark">
-                    {editingResourceId ? 'Edit Resource' : 'Add Custom Resource'}
+                    {editingResourceId ? 'Edit Resource' : 'Upload & Create New Resource'}
                   </h2>
                   <p className="text-xs text-stone-500 mt-0.5">
-                    Add books, sermons, podcasts, articles, or any custom resource.
+                    None of the fields are required. You can upload PDFs, JPEGs, videos, or links freely.
                   </p>
                 </div>
                 {editingResourceId && (
@@ -1128,8 +1528,7 @@ export default function AdminPage({
                     onClick={() => {
                       setResourceForm(EMPTY_RESOURCE);
                       setEditingResourceId(null);
-                      setResourceShowUrlInput(false);
-                      setResourceUploadError('');
+                      setResourceFileError('');
                     }}
                     className="text-xs font-semibold text-stone-600 hover:text-stone-800 bg-white/80 px-3 py-1.5 rounded-full border border-stone-200"
                   >
@@ -1139,200 +1538,270 @@ export default function AdminPage({
               </div>
 
               <form onSubmit={saveResource} className="grid gap-5 px-6 pb-6 pt-4 sm:grid-cols-2">
+                {/* Issue Section Dropdown */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    Resource Title *
+                    Section by Issue / Life Area
+                  </label>
+                  <select
+                    value={resourceForm.issue || 'Anxiety'}
+                    onChange={(e) => updateResourceForm('issue', e.target.value)}
+                    className="input-field"
+                  >
+                    {availableIssues.map((issue) => (
+                      <option key={issue} value={issue}>
+                        {issue}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Resource Format / Type Dropdown */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Resource Type / Format
+                  </label>
+                  <select
+                    value={resourceForm.type || resourceForm.category || 'Worksheet'}
+                    onChange={(e) => {
+                      updateResourceForm('type', e.target.value);
+                      updateResourceForm('category', e.target.value);
+                    }}
+                    className="input-field"
+                  >
+                    {availableTypes.map((type) => (
+                      <option key={type} value={type}>
+                        {type}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Title (Optional) */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Resource Title
                   </label>
                   <input
-                    placeholder="e.g. Try Softer, Hope in Hard Places"
+                    placeholder="e.g. Grounding Worksheet, Try Softer, Hope in Hard Places"
                     value={resourceForm.title}
                     onChange={(e) => updateResourceForm('title', e.target.value)}
                     className="input-field"
-                    required
                   />
                 </div>
 
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500">
-                      Category *
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setIsAddingNewCategory(!isAddingNewCategory)}
-                      className="text-xs font-semibold text-rc-terracotta hover:text-rc-terracotta-dark"
-                    >
-                      + Type New Category
-                    </button>
-                  </div>
-
-                  {isAddingNewCategory ? (
-                    <div className="flex gap-2">
-                      <input
-                        placeholder="Type new category name..."
-                        value={newCategoryName}
-                        onChange={(e) => setNewCategoryName(e.target.value)}
-                        className="input-field"
-                        required
-                        autoFocus
-                      />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setIsAddingNewCategory(false);
-                          setNewCategoryName('');
-                        }}
-                        className="px-3 text-xs text-stone-500 font-semibold"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <select
-                      value={resourceForm.category}
-                      onChange={(e) => {
-                        if (e.target.value === '__add_new__') {
-                          setIsAddingNewCategory(true);
-                        } else {
-                          updateResourceForm('category', e.target.value);
-                        }
-                      }}
-                      className="input-field"
-                    >
-                      {availableCategories.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                      <option value="__add_new__">+ Create New Category...</option>
-                    </select>
-                  )}
-                </div>
-
+                {/* Author / Creator (Optional) */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
                     Author / Speaker / Creator
                   </label>
                   <input
-                    placeholder="e.g. Aundi Kolber, Tim Keller, Lauren Daigle"
+                    placeholder="e.g. Aundi Kolber, Tim Keller, Rapha Team"
                     value={resourceForm.author}
                     onChange={(e) => updateResourceForm('author', e.target.value)}
                     className="input-field"
                   />
                 </div>
 
+                {/* Description / Note (Optional) */}
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Description / About this Resource
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Brief description or reflections on why this resource helps..."
+                    value={resourceForm.note || resourceForm.about || ''}
+                    onChange={(e) => {
+                      updateResourceForm('note', e.target.value);
+                      updateResourceForm('about', e.target.value);
+                    }}
+                    className="input-field"
+                  />
+                </div>
+
+                {/* External Link URL (Optional) */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    External Link or Video URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    placeholder="https://... (Amazon, YouTube, Spotify, Google Drive)"
+                    value={resourceForm.linkUrl}
+                    onChange={(e) => updateResourceForm('linkUrl', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                {/* Badge / Tag (Optional) */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
                     Badge / Tag (Optional)
                   </label>
                   <input
-                    placeholder="e.g. Featured, Free, Staff Pick, New"
+                    placeholder="e.g. Free Printable, Recommended, Featured"
                     value={resourceForm.badge}
                     onChange={(e) => updateResourceForm('badge', e.target.value)}
                     className="input-field"
                   />
                 </div>
 
-                <div className="sm:col-span-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    Description / Note *
-                  </label>
-                  <input
-                    placeholder="Short description of why this resource helps (e.g. Gentle, trauma-informed practices)"
-                    value={resourceForm.note}
-                    onChange={(e) => updateResourceForm('note', e.target.value)}
-                    className="input-field"
-                    required
-                  />
-                </div>
+                {/* MULTI-FORMAT FILE UPLOADER (PDF, JPEG, VIDEO) */}
+                <div className="sm:col-span-2 space-y-2 pt-2 border-t border-stone-100">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-stone-700">
+                      Attach File: PDF, JPEG / Graphic, or Video
+                    </label>
+                    <span className="text-xxs text-stone-400">PDF, JPG, PNG, WEBP, MP4, WEBM</span>
+                  </div>
 
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    External Link URL *
-                  </label>
-                  <input
-                    type="url"
-                    placeholder="https://amazon.com/... or https://youtube.com/..."
-                    value={resourceForm.linkUrl}
-                    onChange={(e) => updateResourceForm('linkUrl', e.target.value)}
-                    className="input-field"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    Custom Button Label (Optional)
-                  </label>
-                  <input
-                    placeholder={`Leave blank to auto-use "${resourceLinkLabel(resourceForm)}"`}
-                    value={resourceForm.buttonLabel}
-                    onChange={(e) => updateResourceForm('buttonLabel', e.target.value)}
-                    className="input-field"
-                  />
-                  <p className="text-xxs text-stone-400 mt-1">
-                    E.g. &quot;Listen on Spotify&quot;, &quot;Buy on Amazon&quot;, &quot;Read Article&quot;, &quot;Download PDF&quot;.
-                  </p>
-                </div>
-
-                {/* Resource Cover Photo Upload */}
-                <div className="sm:col-span-2 space-y-2 pt-1 border-t border-stone-100">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    Resource Cover Image / Thumbnail (Optional)
-                  </label>
-
-                  {resourceForm.imageUrl ? (
-                    <div className="flex items-center gap-4 p-4 rounded-xl border border-stone-200 bg-stone-50/50">
-                      <img
-                        src={resourceForm.imageUrl}
-                        alt="Preview"
-                        className="h-20 w-28 rounded-xl object-cover shadow-sm bg-white border border-stone-100"
-                      />
-                      <div className="space-y-1">
-                        <p className="text-xs text-stone-600 font-medium">Cover image selected</p>
-                        <button
-                          type="button"
-                          onClick={() => updateResourceForm('imageUrl', '')}
-                          className="text-xs font-semibold text-red-600 hover:text-red-700 transition-colors"
-                        >
-                          Remove Image
-                        </button>
+                  {resourceForm.fileUrl ? (
+                    <div className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-emerald-200 bg-emerald-50/50">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-10 w-10 rounded-xl bg-white flex items-center justify-center border border-emerald-200 shadow-2xs shrink-0">
+                          {resourceForm.fileType === 'pdf' ? (
+                            <FileText className="h-5 w-5 text-red-600" />
+                          ) : resourceForm.fileType === 'video' ? (
+                            <Video className="h-5 w-5 text-blue-600" />
+                          ) : (
+                            <ImageIcon className="h-5 w-5 text-emerald-600" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-stone-800 truncate">
+                            {resourceForm.fileName || 'Attached file'}
+                          </p>
+                          <p className="text-xs text-stone-500">
+                            Format:{' '}
+                            <strong className="uppercase text-emerald-700">
+                              {resourceForm.fileType}
+                            </strong>
+                            {resourceForm.fileSize && ` • ${resourceForm.fileSize}`}
+                          </p>
+                        </div>
                       </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateResourceForm('fileUrl', '');
+                          updateResourceForm('fileName', '');
+                          updateResourceForm('fileType', '');
+                          updateResourceForm('fileSize', '');
+                        }}
+                        className="text-xs font-semibold text-red-600 hover:text-red-800 px-3 py-1.5 rounded-lg hover:bg-red-50 transition-colors"
+                      >
+                        Remove File
+                      </button>
                     </div>
                   ) : (
                     <label
-                      htmlFor="resource-file-upload"
+                      htmlFor="resource-document-upload"
                       onDragOver={(e) => {
                         e.preventDefault();
-                        setResourceIsDragging(true);
+                        setResourceFileDragging(true);
                       }}
-                      onDragLeave={() => setResourceIsDragging(false)}
-                      onDrop={async (e) => {
+                      onDragLeave={() => setResourceFileDragging(false)}
+                      onDrop={(e) => {
                         e.preventDefault();
-                        setResourceIsDragging(false);
+                        setResourceFileDragging(false);
                         const file = e.dataTransfer.files?.[0];
-                        if (file) await processImageFile(file, 'resource');
+                        if (file) handleResourceAttachment(file);
                       }}
-                      className={`flex justify-center rounded-xl border-2 border-dashed px-6 py-5 cursor-pointer transition-all duration-300 ${
-                        resourceIsDragging
+                      className={`flex justify-center rounded-2xl border-2 border-dashed p-6 cursor-pointer transition-all duration-300 ${
+                        resourceFileDragging
                           ? 'border-rc-terracotta bg-rc-sand-warm/30'
-                          : 'border-stone-300 bg-white hover:border-rc-dusty hover:bg-stone-50/30'
+                          : 'border-stone-300 bg-white hover:border-rc-terracotta hover:bg-stone-50/50'
                       }`}
                     >
-                      <div className="space-y-1 text-center pointer-events-none">
-                        <div className="flex justify-center">
-                          <ImageIcon className="h-8 w-8 text-stone-400" />
+                      <div className="space-y-1.5 text-center pointer-events-none">
+                        <div className="flex justify-center gap-2 text-stone-400">
+                          <FileText className="h-7 w-7 text-red-500" />
+                          <ImageIcon className="h-7 w-7 text-emerald-500" />
+                          <Video className="h-7 w-7 text-blue-500" />
                         </div>
-                        <div className="text-sm text-stone-600">
-                          <span className="font-semibold text-rc-terracotta hover:text-rc-terracotta-dark">
-                            Upload a cover thumbnail
+                        <div className="text-sm text-stone-700">
+                          <span className="font-semibold text-rc-terracotta">
+                            Click to upload PDF, Image, or Video
                           </span>
                           <span className="pl-1">or drag and drop</span>
                         </div>
-                        <p className="text-xs text-stone-500">PNG, JPG, WEBP (auto-compressed)</p>
+                        <p className="text-xxs text-stone-500">
+                          Supports printable worksheets (PDF), infographics/diagrams (JPG, PNG), and video clips (MP4)
+                        </p>
                       </div>
+
                       <input
-                        id="resource-file-upload"
+                        id="resource-document-upload"
+                        type="file"
+                        accept=".pdf,image/*,video/*"
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (file) handleResourceAttachment(file);
+                        }}
+                        disabled={resourceFileUploading}
+                      />
+                    </label>
+                  )}
+
+                  {resourceFileError && (
+                    <p className="text-xs text-red-500 font-medium">{resourceFileError}</p>
+                  )}
+                  {resourceFileUploading && (
+                    <p className="text-xs text-rc-terracotta font-medium animate-pulse">
+                      Uploading and preparing file...
+                    </p>
+                  )}
+                </div>
+
+                {/* Optional Cover Thumbnail */}
+                <div className="sm:col-span-2 space-y-2 pt-2 border-t border-stone-100">
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500">
+                      Cover Thumbnail Photo (Optional)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setResourceShowCoverUrl(!resourceShowCoverUrl)}
+                      className="text-xxs text-rc-terracotta hover:underline font-medium"
+                    >
+                      {resourceShowCoverUrl ? 'Upload image file instead' : 'Or paste image URL link'}
+                    </button>
+                  </div>
+
+                  {resourceForm.imageUrl && !resourceShowCoverUrl ? (
+                    <div className="flex items-center gap-4 p-3 rounded-xl border border-stone-200 bg-stone-50/50">
+                      <img
+                        src={resourceForm.imageUrl}
+                        alt="Preview"
+                        className="h-16 w-24 rounded-lg object-cover shadow-sm bg-white border border-stone-200"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => updateResourceForm('imageUrl', '')}
+                        className="text-xs font-semibold text-red-600 hover:text-red-700"
+                      >
+                        Remove Cover
+                      </button>
+                    </div>
+                  ) : resourceShowCoverUrl ? (
+                    <input
+                      type="url"
+                      placeholder="https://example.com/cover.jpg"
+                      value={resourceForm.imageUrl}
+                      onChange={(e) => updateResourceForm('imageUrl', e.target.value)}
+                      className="input-field text-xs"
+                    />
+                  ) : (
+                    <label
+                      htmlFor="resource-cover-upload"
+                      className="flex justify-center rounded-xl border border-dashed border-stone-300 bg-white p-3 cursor-pointer hover:bg-stone-50 text-xs text-stone-500"
+                    >
+                      <span>Upload optional cover image thumbnail (JPG, PNG)</span>
+                      <input
+                        id="resource-cover-upload"
                         type="file"
                         accept="image/*"
                         className="sr-only"
@@ -1340,48 +1809,15 @@ export default function AdminPage({
                           const file = e.target.files?.[0];
                           if (file) await processImageFile(file, 'resource');
                         }}
-                        disabled={resourceIsUploading}
                       />
                     </label>
                   )}
-
-                  {resourceUploadError && (
-                    <p className="text-xs text-red-500 font-medium" role="alert">
-                      {resourceUploadError}
-                    </p>
-                  )}
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setResourceShowUrlInput(!resourceShowUrlInput)}
-                      className="text-xs text-stone-500 hover:text-rc-terracotta font-medium underline underline-offset-2 transition-colors"
-                    >
-                      {resourceShowUrlInput ? 'Hide image URL option' : 'Or paste a direct image URL link instead'}
-                    </button>
-                    {resourceIsUploading && (
-                      <span className="text-xs text-rc-terracotta font-medium animate-pulse">
-                        Processing image...
-                      </span>
-                    )}
-                  </div>
-
-                  {resourceShowUrlInput && (
-                    <div className="pt-2 animate-fade-in">
-                      <input
-                        type="url"
-                        placeholder="https://example.com/cover.jpg"
-                        value={resourceForm.imageUrl}
-                        onChange={(e) => updateResourceForm('imageUrl', e.target.value)}
-                        className="input-field"
-                      />
-                    </div>
-                  )}
                 </div>
 
+                {/* Submit Buttons */}
                 <div className="flex gap-3 sm:col-span-2 pt-2">
                   <button type="submit" className="btn-primary flex-1 sm:flex-initial">
-                    {editingResourceId ? 'Save Changes' : 'Add Resource'}
+                    {editingResourceId ? 'Save Changes' : 'Publish Resource'}
                   </button>
                   {editingResourceId && (
                     <button
@@ -1389,7 +1825,6 @@ export default function AdminPage({
                       onClick={() => {
                         setResourceForm(EMPTY_RESOURCE);
                         setEditingResourceId(null);
-                        setResourceShowUrlInput(false);
                       }}
                       className="btn-primary bg-stone-300 text-stone-700 hover:bg-stone-400 hover:ring-stone-400"
                     >
@@ -1400,40 +1835,53 @@ export default function AdminPage({
               </form>
             </section>
 
-            {/* Active Resources Manager Table / Cards */}
+            {/* 3. Active Resources List */}
             <section className="section-arch-card p-6">
               <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-100 pb-4 mb-4">
                 <div>
                   <h2 className="font-display text-xl text-rc-terracotta-dark">
-                    Active Resources ({resources.length})
+                    Active Resources Directory ({resources.length})
                   </h2>
                   <p className="text-xs text-stone-500">
-                    Filter or search below to quickly find, update, or remove resources.
+                    Filter by issue, format, or search keywords.
                   </p>
                 </div>
 
                 {/* Filter and Search controls */}
-                <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-                  <div className="relative flex-1 sm:w-64">
-                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                  <div className="relative flex-1 sm:w-56">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
                     <input
                       type="text"
-                      placeholder="Search resources..."
+                      placeholder="Search title, author..."
                       value={resourceSearch}
                       onChange={(e) => setResourceSearch(e.target.value)}
-                      className="input-field py-1.5 pl-9 pr-3 text-xs"
+                      className="input-field py-1.5 pl-8 pr-3 text-xs"
                     />
                   </div>
 
                   <select
-                    value={resourceCategoryFilter}
-                    onChange={(e) => setResourceCategoryFilter(e.target.value)}
-                    className="input-field py-1.5 text-xs w-auto"
+                    value={resourceIssueFilter}
+                    onChange={(e) => setResourceIssueFilter(e.target.value)}
+                    className="input-field py-1.5 text-xs w-auto font-medium"
                   >
-                    <option value="All">All Categories</option>
-                    {availableCategories.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
+                    <option value="All">All Issues</option>
+                    {availableIssues.map((i) => (
+                      <option key={i} value={i}>
+                        {i}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={resourceTypeFilter}
+                    onChange={(e) => setResourceTypeFilter(e.target.value)}
+                    className="input-field py-1.5 text-xs w-auto font-medium"
+                  >
+                    <option value="All">All Formats</option>
+                    {availableTypes.map((t) => (
+                      <option key={t} value={t}>
+                        {t}
                       </option>
                     ))}
                   </select>
@@ -1442,7 +1890,7 @@ export default function AdminPage({
 
               {adminFilteredResources.length === 0 ? (
                 <div className="text-center py-8 text-stone-500 text-sm">
-                  No resources match the selected filter.
+                  No resources match the selected filters.
                 </div>
               ) : (
                 <ul className="space-y-3">
@@ -1459,39 +1907,49 @@ export default function AdminPage({
                             className="h-12 w-12 rounded-xl object-cover border border-stone-200 shrink-0"
                           />
                         ) : (
-                          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white border border-stone-200 shadow-sm shrink-0">
-                            {getCategoryIcon(r.category, 'h-6 w-6 text-rc-terracotta')}
+                          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-white border border-stone-200 shadow-2xs shrink-0">
+                            {getCategoryIcon(r.type || r.category, 'h-5 w-5 text-rc-terracotta')}
                           </div>
                         )}
 
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <h4 className="font-semibold text-stone-800 text-sm truncate">
-                              {r.title}
+                              {r.title || 'Untitled Resource'}
                             </h4>
-                            <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-2 py-0.5 text-xxs font-medium text-stone-600">
-                              {r.category}
+
+                            {r.issue && (
+                              <span className="inline-flex items-center rounded-md bg-stone-200/80 px-2 py-0.5 text-xxs font-bold text-stone-800">
+                                {r.issue}
+                              </span>
+                            )}
+
+                            <span className="inline-flex items-center gap-1 rounded-md bg-[#FAF6F0] border border-[#EAE3D6] px-2 py-0.5 text-xxs font-semibold text-rc-forest-dark">
+                              {r.type || r.category || 'Resource'}
                             </span>
+
+                            {r.fileType && (
+                              <span className="rounded-full bg-emerald-100 text-emerald-800 px-2 py-0.5 text-xxs font-bold uppercase">
+                                {r.fileType}
+                              </span>
+                            )}
+
                             {r.badge && (
                               <span className="rounded-full bg-rc-terracotta/10 px-2 py-0.5 text-xxs font-bold text-rc-terracotta">
                                 {r.badge}
                               </span>
                             )}
                           </div>
+
                           <p className="text-xs text-stone-500 truncate mt-0.5">
                             {r.author ? `by ${r.author} — ` : ''}
-                            {r.note}
+                            {r.note || r.about || 'No description entered'}
                           </p>
-                          {r.linkUrl && (
-                            <a
-                              href={r.linkUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-xxs font-medium text-rc-terracotta hover:underline mt-0.5"
-                            >
-                              <span className="truncate max-w-xs">{r.linkUrl}</span>
-                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                            </a>
+
+                          {r.fileName && (
+                            <p className="text-xxs text-stone-400 font-mono mt-0.5">
+                              File: {r.fileName}
+                            </p>
                           )}
                         </div>
                       </div>
@@ -1520,15 +1978,348 @@ export default function AdminPage({
           </div>
         )}
 
-        {/* TAB 2: PRACTITIONERS */}
+        {/* ===================== TAB 2: CRISIS & IMMEDIATE SUPPORT DIRECTORY ===================== */}
+        {activeTab === 'crisis' && (
+          <div className="space-y-8 animate-fade-in">
+            {/* Top Info Banner */}
+            <div className="section-arch-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-stone-800">
+                  Canadian Emergency & Crisis Directory
+                </h3>
+                <p className="text-xs text-stone-500 mt-1 max-w-2xl">
+                  Manage the verified crisis hotlines, text lines, and emergency numbers available to visitors anywhere in Canada.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <button
+                  type="button"
+                  onClick={resetCrisisLinesToDefault}
+                  className="rounded-xl border border-stone-300 hover:border-rc-terracotta bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:text-rc-terracotta inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Restore Verified Canadian List</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Add / Edit Crisis Line Form */}
+            <section className="section-arch-card overflow-hidden">
+              <div className="arch-header flex items-center justify-between">
+                <div>
+                  <h2 className="font-display text-xl text-rc-terracotta-dark">
+                    {editingCrisisId ? 'Edit Crisis Hotline' : 'Add New Support / Crisis Line'}
+                  </h2>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    Add provincial or national emergency numbers as resources grow.
+                  </p>
+                </div>
+                {editingCrisisId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCrisisForm(EMPTY_CRISIS_LINE);
+                      setEditingCrisisId(null);
+                    }}
+                    className="text-xs font-semibold text-stone-600 bg-white/80 px-3 py-1.5 rounded-full border border-stone-200"
+                  >
+                    Cancel Edit
+                  </button>
+                )}
+              </div>
+
+              <form onSubmit={saveCrisisLine} className="grid gap-4 px-6 pb-6 pt-4 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Hotline / Service Name
+                  </label>
+                  <input
+                    placeholder="e.g. 988 Suicide Crisis Helpline, Salal Support Centre"
+                    value={crisisForm.name}
+                    onChange={(e) => updateCrisisForm('name', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Province / Territory or Scope
+                  </label>
+                  <select
+                    value={crisisForm.region}
+                    onChange={(e) => updateCrisisForm('region', e.target.value)}
+                    className="input-field"
+                  >
+                    {CANADIAN_REGIONS.filter((r) => r !== 'All Regions').map((reg) => (
+                      <option key={reg} value={reg}>
+                        {reg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Category / Focus
+                  </label>
+                  <input
+                    placeholder="e.g. Suicide & Emotional Crisis, Domestic Violence, Youth"
+                    value={crisisForm.category}
+                    onChange={(e) => updateCrisisForm('category', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Phone Number
+                  </label>
+                  <input
+                    placeholder="e.g. 988 or 1-800-668-6868"
+                    value={crisisForm.phone}
+                    onChange={(e) => updateCrisisForm('phone', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Alternate Phone (Optional)
+                  </label>
+                  <input
+                    placeholder="e.g. 1-833-456-4566"
+                    value={crisisForm.altPhone || ''}
+                    onChange={(e) => updateCrisisForm('altPhone', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Text / SMS Number (Optional)
+                  </label>
+                  <input
+                    placeholder="e.g. 686868 or 310-1818"
+                    value={crisisForm.text || ''}
+                    onChange={(e) => updateCrisisForm('text', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Hours / Availability
+                  </label>
+                  <input
+                    placeholder="e.g. 24/7 or 9:00 AM – 9:00 PM daily"
+                    value={crisisForm.hours || '24/7'}
+                    onChange={(e) => updateCrisisForm('hours', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Languages Supported
+                  </label>
+                  <input
+                    placeholder="e.g. English and French, 200+ languages"
+                    value={crisisForm.languages || 'English and French'}
+                    onChange={(e) => updateCrisisForm('languages', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    SMS Texting Instructions (Optional)
+                  </label>
+                  <input
+                    placeholder="e.g. Text CONNECT to 686868"
+                    value={crisisForm.textInstruction || ''}
+                    onChange={(e) => updateCrisisForm('textInstruction', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Description & Service Overview
+                  </label>
+                  <textarea
+                    rows={2}
+                    placeholder="Brief description of who this helpline supports..."
+                    value={crisisForm.description || ''}
+                    onChange={(e) => updateCrisisForm('description', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Verified Source
+                  </label>
+                  <input
+                    placeholder="e.g. 988.ca, Health Canada, gov.bc.ca"
+                    value={crisisForm.verified || ''}
+                    onChange={(e) => updateCrisisForm('verified', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 pt-6">
+                  <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-stone-700">
+                    <input
+                      type="checkbox"
+                      checked={crisisForm.urgent}
+                      onChange={(e) => updateCrisisForm('urgent', e.target.checked)}
+                      className="rounded border-stone-300 text-red-600 focus:ring-red-500"
+                    />
+                    <span>Highlight as Emergency / Urgent at top of modal</span>
+                  </label>
+                </div>
+
+                <div className="flex gap-3 sm:col-span-2 pt-2">
+                  <button type="submit" className="btn-primary">
+                    {editingCrisisId ? 'Save Changes' : 'Add to Directory'}
+                  </button>
+                  {editingCrisisId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCrisisForm(EMPTY_CRISIS_LINE);
+                        setEditingCrisisId(null);
+                      }}
+                      className="btn-primary bg-stone-300 text-stone-700 hover:bg-stone-400"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            </section>
+
+            {/* Crisis Directory Table */}
+            <section className="section-arch-card p-6">
+              <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-100 pb-4 mb-4">
+                <div>
+                  <h2 className="font-display text-xl text-rc-terracotta-dark">
+                    Active Crisis Directory ({crisisList.length})
+                  </h2>
+                  <p className="text-xs text-stone-500">
+                    Filter by region or search hotlines.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+                  <div className="relative flex-1 sm:w-56">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="text"
+                      placeholder="Search crisis lines..."
+                      value={crisisSearch}
+                      onChange={(e) => setCrisisSearch(e.target.value)}
+                      className="input-field py-1.5 pl-8 pr-3 text-xs"
+                    />
+                  </div>
+
+                  <select
+                    value={crisisRegionFilter}
+                    onChange={(e) => setCrisisRegionFilter(e.target.value)}
+                    className="input-field py-1.5 text-xs w-auto font-medium"
+                  >
+                    {CANADIAN_REGIONS.map((r) => (
+                      <option key={r} value={r === 'All Regions' ? 'All' : r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <ul className="space-y-3">
+                {adminFilteredCrisisLines.map((line) => (
+                  <li
+                    key={line.id}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-100 bg-rc-sand/30 p-4 transition-colors hover:bg-rc-sand/50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-stone-800 text-sm">
+                          {line.name}
+                        </span>
+                        <span className="rounded-md bg-[#FAF6F0] border border-[#EAE3D6] px-2 py-0.5 text-xxs font-bold uppercase text-[#1E2B25]">
+                          {line.region}
+                        </span>
+                        {line.category && (
+                          <span className="rounded-md bg-stone-100 px-2 py-0.5 text-xxs font-medium text-stone-600">
+                            {line.category}
+                          </span>
+                        )}
+                        {line.urgent && (
+                          <span className="rounded-full bg-red-100 text-red-800 px-2 py-0.5 text-xxs font-bold">
+                            Urgent
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-xs text-stone-600 mt-1 truncate">
+                        {line.description}
+                      </p>
+
+                      <div className="flex flex-wrap items-center gap-3 mt-1 text-xs text-stone-500">
+                        {line.phone && (
+                          <span className="font-semibold text-rc-terracotta">
+                            Tel: {line.phone}
+                          </span>
+                        )}
+                        {line.text && (
+                          <span className="font-semibold text-[#1D3B33]">
+                            SMS: {line.text}
+                          </span>
+                        )}
+                        {line.hours && <span>• {line.hours}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => editCrisisLine(line)}
+                        className="btn-primary-sm py-1 px-3 text-xs"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteCrisisLine(line.id)}
+                        className="btn-primary-sm bg-red-400 hover:text-red-600 hover:ring-red-400 py-1 px-3 text-xs"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        )}
+
+        {/* ===================== TAB 3: PRACTITIONERS (PRICE OPTIONAL) ===================== */}
         {activeTab === 'practitioners' && (
           <div className="space-y-8 animate-fade-in">
             {/* Provider form */}
             <section className="section-arch-card overflow-hidden">
               <div className="arch-header flex items-center justify-between">
-                <h2 className="font-display text-xl text-rc-terracotta-dark">
-                  {editingProviderId ? 'Edit Practitioner' : 'Add Practitioner'}
-                </h2>
+                <div>
+                  <h2 className="font-display text-xl text-rc-terracotta-dark">
+                    {editingProviderId ? 'Edit Practitioner' : 'Add Practitioner'}
+                  </h2>
+                  <p className="text-xs text-stone-500 mt-0.5">
+                    Price is completely optional. You can add therapists without a price or with price ranges.
+                  </p>
+                </div>
                 {editingProviderId && (
                   <button
                     type="button"
@@ -1551,7 +2342,6 @@ export default function AdminPage({
                   value={providerForm.name}
                   onChange={(e) => updateProviderForm('name', e.target.value)}
                   className="input-field"
-                  required
                 />
                 <select
                   value={providerForm.role}
@@ -1561,41 +2351,55 @@ export default function AdminPage({
                   <option value="Therapist">Therapist</option>
                   <option value="Psychiatrist">Psychiatrist</option>
                 </select>
+
                 <input
                   placeholder="Credentials (e.g. PhD, LMFT, MD)"
                   value={providerForm.credentials}
                   onChange={(e) => updateProviderForm('credentials', e.target.value)}
                   className="input-field"
-                  required
                 />
+
                 <input
                   placeholder="Location (e.g. Austin, TX · Telehealth available)"
                   value={providerForm.location}
                   onChange={(e) => updateProviderForm('location', e.target.value)}
                   className="input-field"
-                  required
                 />
+
                 <input
                   placeholder="Areas of focus (e.g. Anxiety, grief, faith integration)"
                   value={providerForm.focus}
                   onChange={(e) => updateProviderForm('focus', e.target.value)}
-                  className="input-field"
-                  required
-                />
-                <input
-                  placeholder="Price (e.g. $140 / session)"
-                  value={providerForm.price}
-                  onChange={(e) => updateProviderForm('price', e.target.value)}
-                  className="input-field"
-                  required
-                />
-                <input
-                  placeholder="Website or Calendly Link"
-                  value={providerForm.calendly}
-                  onChange={(e) => updateProviderForm('calendly', e.target.value)}
                   className="input-field sm:col-span-2"
-                  required
                 />
+
+                {/* Price (Strictly Optional) */}
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Price / Fee Range (Optional)
+                  </label>
+                  <input
+                    placeholder="e.g. $140 / session, Sliding scale, or leave blank"
+                    value={providerForm.price}
+                    onChange={(e) => updateProviderForm('price', e.target.value)}
+                    className="input-field"
+                  />
+                  <p className="text-xxs text-stone-400 mt-1">
+                    Leave empty if price varies or is discussed during consultation.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Website or Booking Link
+                  </label>
+                  <input
+                    placeholder="https://calendly.com/... or website"
+                    value={providerForm.calendly}
+                    onChange={(e) => updateProviderForm('calendly', e.target.value)}
+                    className="input-field"
+                  />
+                </div>
 
                 <div className="sm:col-span-2 space-y-2">
                   <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
@@ -1609,45 +2413,24 @@ export default function AdminPage({
                         alt="Preview"
                         className="h-20 w-20 rounded-xl object-cover shadow-sm bg-white border border-stone-100"
                       />
-                      <div className="space-y-1">
-                        <p className="text-xs text-stone-500 font-medium">Photo selected successfully</p>
-                        <button
-                          type="button"
-                          onClick={() => updateProviderForm('imageUrl', '')}
-                          className="text-xs font-semibold text-red-600 hover:text-red-700 transition-colors"
-                        >
-                          Remove Photo
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => updateProviderForm('imageUrl', '')}
+                        className="text-xs font-semibold text-red-600 hover:text-red-700"
+                      >
+                        Remove Photo
+                      </button>
                     </div>
                   ) : (
                     <label
                       htmlFor="provider-file-upload"
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setIsDragging(true);
-                      }}
-                      onDragLeave={() => setIsDragging(false)}
-                      onDrop={async (e) => {
-                        e.preventDefault();
-                        setIsDragging(false);
-                        const file = e.dataTransfer.files?.[0];
-                        if (file) await processImageFile(file, 'provider');
-                      }}
-                      className={`flex justify-center rounded-xl border-2 border-dashed px-6 py-6 cursor-pointer transition-all duration-300 ${
-                        isDragging
-                          ? 'border-rc-terracotta bg-rc-sand-warm/30'
-                          : 'border-stone-300 bg-white hover:border-rc-dusty hover:bg-stone-50/30'
-                      }`}
+                      className="flex justify-center rounded-xl border-2 border-dashed border-stone-300 bg-white p-6 cursor-pointer hover:border-rc-terracotta hover:bg-stone-50"
                     >
-                      <div className="space-y-2 text-center pointer-events-none">
-                        <div className="text-sm text-stone-600">
-                          <span className="font-semibold text-rc-terracotta hover:text-rc-terracotta-dark">
-                            Upload a photo
-                          </span>
-                          <span className="pl-1">or drag and drop</span>
-                        </div>
-                        <p className="text-xs text-stone-500">PNG, JPG, WEBP (will be resized and compressed)</p>
+                      <div className="space-y-1 text-center pointer-events-none">
+                        <span className="text-sm font-semibold text-rc-terracotta">
+                          Upload practitioner headshot
+                        </span>
+                        <p className="text-xs text-stone-500">PNG, JPG, WEBP</p>
                       </div>
                       <input
                         id="provider-file-upload"
@@ -1658,50 +2441,17 @@ export default function AdminPage({
                           const file = e.target.files?.[0];
                           if (file) await processImageFile(file, 'provider');
                         }}
-                        disabled={isUploading}
                       />
                     </label>
-                  )}
-
-                  {uploadError && (
-                    <p className="text-xs text-red-500 font-medium" role="alert">{uploadError}</p>
-                  )}
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setShowUrlInput(!showUrlInput)}
-                      className="text-xs text-stone-500 hover:text-rc-terracotta font-medium underline underline-offset-2 transition-colors"
-                    >
-                      {showUrlInput ? 'Hide image URL option' : 'Or paste a direct image URL link instead'}
-                    </button>
-                    {isUploading && (
-                      <span className="text-xs text-rc-terracotta font-medium animate-pulse">
-                        Processing image...
-                      </span>
-                    )}
-                  </div>
-
-                  {showUrlInput && (
-                    <div className="pt-2 animate-fade-in">
-                      <input
-                        type="url"
-                        placeholder="https://example.com/photo.jpg"
-                        value={providerForm.imageUrl}
-                        onChange={(e) => updateProviderForm('imageUrl', e.target.value)}
-                        className="input-field"
-                      />
-                    </div>
                   )}
                 </div>
 
                 <textarea
-                  placeholder="Bio"
+                  placeholder="Practitioner bio and approach..."
                   value={providerForm.bio}
                   onChange={(e) => updateProviderForm('bio', e.target.value)}
                   className="input-field sm:col-span-2"
                   rows={3}
-                  required
                 />
 
                 <div className="flex gap-3 sm:col-span-2">
@@ -1716,7 +2466,7 @@ export default function AdminPage({
                         setEditingProviderId(null);
                         setShowUrlInput(false);
                       }}
-                      className="btn-primary bg-stone-400 hover:text-stone-600 hover:ring-stone-400"
+                      className="btn-primary bg-stone-400 hover:text-stone-600"
                     >
                       Cancel
                     </button>
@@ -1741,6 +2491,11 @@ export default function AdminPage({
                       <span className="ml-2 text-xs uppercase tracking-wider text-rc-terracotta-muted">
                         {p.role}
                       </span>
+                      {p.price && (
+                        <span className="ml-2 text-xs font-semibold text-stone-600">
+                          ({p.price})
+                        </span>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -1753,7 +2508,7 @@ export default function AdminPage({
                       <button
                         type="button"
                         onClick={() => deleteProvider(p.id, p.role)}
-                        className="btn-primary-sm bg-red-400 hover:text-red-600 hover:ring-red-400"
+                        className="btn-primary-sm bg-red-400 hover:text-red-600"
                       >
                         Delete
                       </button>
@@ -1765,10 +2520,9 @@ export default function AdminPage({
           </div>
         )}
 
-        {/* TAB 3: TEAM MEMBERS */}
+        {/* ===================== TAB 4: TEAM MEMBERS ===================== */}
         {activeTab === 'team' && (
           <div className="space-y-8 animate-fade-in">
-            {/* Team form */}
             <section className="section-arch-card overflow-hidden">
               <div className="arch-header flex items-center justify-between">
                 <h2 className="font-display text-xl text-rc-terracotta-dark">
@@ -1795,146 +2549,33 @@ export default function AdminPage({
                   value={teamForm.name}
                   onChange={(e) => updateTeamForm('name', e.target.value)}
                   className="input-field"
-                  required
                 />
                 <input
-                  placeholder="Title / Role"
+                  placeholder="Title (e.g. Founder, Pastoral Care)"
                   value={teamForm.title}
                   onChange={(e) => updateTeamForm('title', e.target.value)}
                   className="input-field"
-                  required
                 />
                 <textarea
-                  placeholder="Bio"
+                  placeholder="Short bio"
                   value={teamForm.bio}
                   onChange={(e) => updateTeamForm('bio', e.target.value)}
                   className="input-field sm:col-span-2"
-                  rows={3}
-                  required
+                  rows={2}
                 />
-
-                <div className="sm:col-span-2 space-y-2">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    Team Member Photo (optional)
-                  </label>
-
-                  {teamForm.imageUrl ? (
-                    <div className="flex items-center gap-4 p-4 rounded-xl border border-stone-200 bg-stone-50/50">
-                      <img
-                        src={teamForm.imageUrl}
-                        alt="Preview"
-                        className="h-20 w-20 rounded-full object-cover shadow-sm bg-white border border-stone-100"
-                      />
-                      <div className="space-y-1">
-                        <p className="text-xs text-stone-500 font-medium">Photo selected successfully</p>
-                        <button
-                          type="button"
-                          onClick={() => updateTeamForm('imageUrl', '')}
-                          className="text-xs font-semibold text-red-600 hover:text-red-700 transition-colors"
-                        >
-                          Remove Photo
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <label
-                      htmlFor="team-file-upload"
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setTeamIsDragging(true);
-                      }}
-                      onDragLeave={() => setTeamIsDragging(false)}
-                      onDrop={async (e) => {
-                        e.preventDefault();
-                        setTeamIsDragging(false);
-                        const file = e.dataTransfer.files?.[0];
-                        if (file) await processImageFile(file, 'team');
-                      }}
-                      className={`flex justify-center rounded-xl border-2 border-dashed px-6 py-6 cursor-pointer transition-all duration-300 ${
-                        teamIsDragging
-                          ? 'border-rc-terracotta bg-rc-sand-warm/30'
-                          : 'border-stone-300 bg-white hover:border-rc-dusty hover:bg-stone-50/30'
-                      }`}
-                    >
-                      <div className="space-y-2 text-center pointer-events-none">
-                        <div className="text-sm text-stone-600">
-                          <span className="font-semibold text-rc-terracotta hover:text-rc-terracotta-dark">
-                            Upload a photo
-                          </span>
-                          <span className="pl-1">or drag and drop</span>
-                        </div>
-                        <p className="text-xs text-stone-500">PNG, JPG, WEBP (resized and compressed)</p>
-                      </div>
-                      <input
-                        id="team-file-upload"
-                        type="file"
-                        accept="image/*"
-                        className="sr-only"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (file) await processImageFile(file, 'team');
-                        }}
-                        disabled={teamIsUploading}
-                      />
-                    </label>
-                  )}
-
-                  {teamUploadError && (
-                    <p className="text-xs text-red-500 font-medium" role="alert">{teamUploadError}</p>
-                  )}
-
-                  <div className="pt-1 flex items-center justify-between">
-                    <button
-                      type="button"
-                      onClick={() => setTeamShowUrlInput(!teamShowUrlInput)}
-                      className="text-xs text-stone-500 hover:text-rc-terracotta font-medium underline underline-offset-2 transition-colors"
-                    >
-                      {teamShowUrlInput ? 'Hide image URL option' : 'Or paste a direct image URL link instead'}
-                    </button>
-                    {teamIsUploading && (
-                      <span className="text-xs text-rc-terracotta font-medium animate-pulse">
-                        Processing image...
-                      </span>
-                    )}
-                  </div>
-
-                  {teamShowUrlInput && (
-                    <div className="pt-2 animate-fade-in">
-                      <input
-                        type="url"
-                        placeholder="https://example.com/photo.jpg"
-                        value={teamForm.imageUrl}
-                        onChange={(e) => updateTeamForm('imageUrl', e.target.value)}
-                        className="input-field"
-                      />
-                    </div>
-                  )}
-                </div>
 
                 <div className="flex gap-3 sm:col-span-2">
                   <button type="submit" className="btn-primary">
                     {editingTeamId ? 'Save Changes' : 'Add Team Member'}
                   </button>
-                  {editingTeamId && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTeamForm(EMPTY_TEAM_MEMBER);
-                        setEditingTeamId(null);
-                        setTeamShowUrlInput(false);
-                      }}
-                      className="btn-primary bg-stone-400 hover:text-stone-600 hover:ring-stone-400"
-                    >
-                      Cancel
-                    </button>
-                  )}
                 </div>
               </form>
             </section>
 
-            {/* Team list */}
             <section className="section-arch-card p-6">
-              <h2 className="mb-4 font-display text-xl text-rc-terracotta-dark">Team Members ({team.length})</h2>
+              <h2 className="mb-4 font-display text-xl text-rc-terracotta-dark">
+                Team Directory ({team.length})
+              </h2>
               <ul className="space-y-3">
                 {team.map((member) => (
                   <li
@@ -1943,7 +2584,7 @@ export default function AdminPage({
                   >
                     <div>
                       <span className="font-medium text-stone-800">{member.name}</span>
-                      <span className="ml-2 text-xs text-stone-500">{member.title}</span>
+                      <span className="ml-2 text-xs text-rc-terracotta">{member.title}</span>
                     </div>
                     <div className="flex gap-2">
                       <button
@@ -1956,7 +2597,7 @@ export default function AdminPage({
                       <button
                         type="button"
                         onClick={() => deleteTeamMember(member.id)}
-                        className="btn-primary-sm bg-red-400 hover:text-red-600 hover:ring-red-400"
+                        className="btn-primary-sm bg-red-400 hover:text-red-600"
                       >
                         Delete
                       </button>
@@ -1968,67 +2609,81 @@ export default function AdminPage({
           </div>
         )}
 
-        {/* TAB 4: PRAYER REQUESTS & BOOKINGS */}
+        {/* ===================== TAB 5: PRAYER REQUESTS ===================== */}
         {activeTab === 'prayers' && (
           <div className="animate-fade-in">
-            <BookingLog prayers={prayers} onDelete={handleDeletePrayer} />
+            <BookingLog prayers={prayers} onDelete={() => {}} />
           </div>
         )}
 
-        {/* TAB 5: SITE CONTENT & SETTINGS */}
+        {/* ===================== TAB 6: SITE CONTENT & DAILY SCRIPTURE ===================== */}
         {activeTab === 'settings' && (
           <div className="space-y-8 animate-fade-in">
+            {/* Daily Scripture Rotator Card */}
+            <div className="section-arch-card p-6">
+              <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-rc-terracotta" />
+                  <h3 className="font-display text-lg font-semibold text-stone-800">
+                    Daily Bible Verse on Founder Section
+                  </h3>
+                </div>
+                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-3 py-1 rounded-full border border-emerald-200">
+                  Rotates automatically daily
+                </span>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#1D3B33] text-white">
+                <p className="text-[10px] uppercase font-bold tracking-widest text-[#DDA17B]">
+                  TODAY&apos;S SCRIPTURE PREVIEW
+                </p>
+                <p className="mt-1 font-serif italic text-base text-white/95 leading-relaxed">
+                  &ldquo;
+                  {settingsForm.customDailyVerseText || todayScripture.text}
+                  &rdquo;
+                </p>
+                <p className="mt-2 text-xs font-semibold text-[#DDA17B]">
+                  — {settingsForm.customDailyVerseRef || todayScripture.reference}
+                </p>
+              </div>
+
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xxs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Custom Daily Verse Text (Optional Override)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Leave empty to use automatic daily rotator"
+                    value={settingsForm.customDailyVerseText || ''}
+                    onChange={(e) => updateSettingsForm('customDailyVerseText', e.target.value)}
+                    className="input-field text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xxs font-semibold uppercase tracking-wider text-stone-500 mb-1">
+                    Custom Verse Scripture Reference
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Psalm 34:18"
+                    value={settingsForm.customDailyVerseRef || ''}
+                    onChange={(e) => updateSettingsForm('customDailyVerseRef', e.target.value)}
+                    className="input-field text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Site Content Form */}
             <section className="section-arch-card overflow-hidden">
               <div className="arch-header">
                 <h2 className="font-display text-xl text-rc-terracotta-dark">
                   Global Site Content & Settings
                 </h2>
-                <p className="text-xs text-stone-500 mt-1">
-                  Update text, announcements, booking links, and safety messages without touching any code.
-                </p>
               </div>
 
               <form onSubmit={handleSaveSettings} className="space-y-6 p-6">
-                {/* Announcement Banner */}
-                <div className="p-4 rounded-2xl bg-rc-sand-warm/30 border border-rc-dusty/40 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <h3 className="font-display font-semibold text-stone-800 text-sm">
-                        Site-wide Announcement Banner
-                      </h3>
-                      <p className="text-xxs text-stone-500">
-                        Shows a high-visibility announcement banner across the top of all pages.
-                      </p>
-                    </div>
-                    <label className="relative inline-flex items-center cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={settingsForm.announcementActive}
-                        onChange={(e) =>
-                          updateSettingsForm('announcementActive', e.target.checked)
-                        }
-                        className="sr-only peer"
-                      />
-                      <div className="w-11 h-6 bg-stone-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-stone-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-rc-terracotta"></div>
-                    </label>
-                  </div>
-
-                  {settingsForm.announcementActive && (
-                    <div>
-                      <input
-                        type="text"
-                        placeholder="e.g. Join our live prayer call this Friday at 7 PM EST! Free & confidential."
-                        value={settingsForm.announcementText}
-                        onChange={(e) =>
-                          updateSettingsForm('announcementText', e.target.value)
-                        }
-                        className="input-field text-sm"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {/* Homepage Tagline */}
                 <div>
                   <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
                     Homepage Hero Tagline
@@ -2038,53 +2693,9 @@ export default function AdminPage({
                     value={settingsForm.tagline}
                     onChange={(e) => updateSettingsForm('tagline', e.target.value)}
                     className="input-field"
-                    required
                   />
                 </div>
 
-                {/* About Us Paragraphs */}
-                <div className="space-y-3">
-                  <h3 className="font-display font-semibold text-stone-800 text-sm">
-                    &quot;About Rapha Cares&quot; Homepage Section
-                  </h3>
-                  <div>
-                    <label className="block text-xxs font-semibold uppercase tracking-wider text-stone-400 mb-1">
-                      Paragraph 1
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={settingsForm.aboutP1}
-                      onChange={(e) => updateSettingsForm('aboutP1', e.target.value)}
-                      className="input-field text-sm"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xxs font-semibold uppercase tracking-wider text-stone-400 mb-1">
-                      Paragraph 2
-                    </label>
-                    <textarea
-                      rows={3}
-                      value={settingsForm.aboutP2}
-                      onChange={(e) => updateSettingsForm('aboutP2', e.target.value)}
-                      className="input-field text-sm"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xxs font-semibold uppercase tracking-wider text-stone-400 mb-1">
-                      Closing Highlight Quote
-                    </label>
-                    <input
-                      value={settingsForm.aboutHighlight}
-                      onChange={(e) => updateSettingsForm('aboutHighlight', e.target.value)}
-                      className="input-field text-sm"
-                      required
-                    />
-                  </div>
-                </div>
-
-                {/* Support Calendly Booking URLs */}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
@@ -2095,7 +2706,6 @@ export default function AdminPage({
                       value={settingsForm.prayerCallUrl}
                       onChange={(e) => updateSettingsForm('prayerCallUrl', e.target.value)}
                       className="input-field text-sm"
-                      required
                     />
                   </div>
                   <div>
@@ -2107,23 +2717,8 @@ export default function AdminPage({
                       value={settingsForm.peerSupportUrl}
                       onChange={(e) => updateSettingsForm('peerSupportUrl', e.target.value)}
                       className="input-field text-sm"
-                      required
                     />
                   </div>
-                </div>
-
-                {/* Safety Banner Notice */}
-                <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-stone-500 mb-1">
-                    Emergency Safety Banner Notice (Bottom of every page)
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={settingsForm.safetyNotice}
-                    onChange={(e) => updateSettingsForm('safetyNotice', e.target.value)}
-                    className="input-field text-sm"
-                    required
-                  />
                 </div>
 
                 <div className="pt-2">

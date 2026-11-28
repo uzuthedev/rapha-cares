@@ -14,9 +14,32 @@ export const NAV_LINKS = [
   { id: 'resources', label: 'Resources' },
 ];
 
-export const RESOURCE_CATEGORIES = ['Books', 'Sermons', 'Music'];
+export const RESOURCE_CATEGORIES = ['Books', 'Sermons', 'Music', 'Worksheets'];
+
+export const DEFAULT_ISSUES = [
+  'Anxiety',
+  'Depression',
+  'Grief & Loss',
+  'Trauma',
+  'Relationships',
+  'Marriage & Family',
+  'Spiritual Loneliness',
+  'Burnout & Stress',
+];
+
+export const DEFAULT_RESOURCE_TYPES = [
+  'Worksheet',
+  'Book',
+  'Sermon',
+  'Podcast',
+  'Article',
+  'Video',
+  'Audio Guide',
+  'Workbook / Guide',
+];
 
 export const DEFAULT_RESOURCE_CATEGORIES = [
+  'Worksheets',
   'Books',
   'Sermons',
   'Music',

@@ -46,11 +46,17 @@ export default function ProviderCard({ provider, onBook }) {
           <p className="text-sm text-stone-500">{provider.location}</p>
         </div>
 
-        <p className="text-xs sm:text-sm">
-          <span className="font-semibold text-stone-700">Areas of focus: </span>
-          {provider.focus}
-        </p>
-        <p className="text-xs sm:text-sm font-bold text-stone-800">{provider.price}</p>
+        {provider.focus && (
+          <p className="text-xs sm:text-sm">
+            <span className="font-semibold text-stone-700">Areas of focus: </span>
+            {provider.focus}
+          </p>
+        )}
+        {provider.price ? (
+          <p className="text-xs sm:text-sm font-bold text-stone-800">{provider.price}</p>
+        ) : (
+          <p className="text-xs sm:text-sm text-stone-500 italic">Fee: Inquire for rates / range</p>
+        )}
         <TruncatedBio text={provider.bio} maxLength={100} className="mt-1" />
       </div>
 

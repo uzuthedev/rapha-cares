@@ -98,6 +98,8 @@ export const INITIAL_RESOURCES = [
     author: 'Rhett Smith',
     note: 'Faith forward tools for worry and anxious thoughts',
     category: 'Books',
+    type: 'Book',
+    issue: 'Anxiety',
     linkUrl: 'https://www.amazon.com/s?k=The+Anxious+Christian+Rhett+Smith',
   },
   {
@@ -106,6 +108,8 @@ export const INITIAL_RESOURCES = [
     author: 'Tim Keller Archive',
     note: 'Hope and comfort in seasons of spiritual darkness',
     category: 'Sermons',
+    type: 'Sermon',
+    issue: 'Depression',
     linkUrl: 'https://www.youtube.com/results?search_query=When+Faith+Feels+Thin+Tim+Keller',
   },
   {
@@ -114,6 +118,8 @@ export const INITIAL_RESOURCES = [
     author: 'Lauren Daigle',
     note: 'Worship for weary, anxious hearts',
     category: 'Music',
+    type: 'Audio Guide',
+    issue: 'Anxiety',
     linkUrl: 'https://www.youtube.com/results?search_query=Peace+Be+Still+Lauren+Daigle',
   },
   {
@@ -122,6 +128,19 @@ export const INITIAL_RESOURCES = [
     author: 'Aundi Kolber',
     note: 'Gentle, trauma informed practices for overwhelmed souls',
     category: 'Books',
+    type: 'Book',
+    issue: 'Trauma',
     linkUrl: 'https://www.amazon.com/s?k=Try+Softer+Aundi+Kolber',
+  },
+  {
+    id: 10,
+    title: 'Breath of Grace: 7-Day Grounding Worksheet',
+    author: 'Rapha Cares Pastoral Care',
+    note: 'Printable prayer reflections and clinically guided nervous system calm',
+    category: 'Worksheets',
+    type: 'Worksheet',
+    issue: 'Anxiety',
+    linkUrl: '',
+    badge: 'Free Worksheet',
   },
 ];
